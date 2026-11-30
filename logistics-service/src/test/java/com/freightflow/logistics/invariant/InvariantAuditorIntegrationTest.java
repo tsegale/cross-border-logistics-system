@@ -72,7 +72,10 @@ class InvariantAuditorIntegrationTest extends IntegrationTest {
         try {
             InvariantReport report = auditor.audit();
             assertThat(report.broken()).contains("shipments-paid-once", "outbox-in-order");
-            assertThat(meters.get("freightflow.invariants.violations").tag("invariant", "outbox-in-order").gauge().value())
+            // The interval gauge outlives a collection: it read NaN when it held its Duration weakly (the fire drill).
+        System.gc();
+        assertThat(meters.get("freightflow.invariants.audit.interval").gauge().value()).isEqualTo(86_400.0);
+        assertThat(meters.get("freightflow.invariants.violations").tag("invariant", "outbox-in-order").gauge().value())
                     .isPositive();
             // Every row, not only the report's first five: other tests' shipments share this database.
             List<String> unpaidOnes = auditor.violations("shipments-paid-once");

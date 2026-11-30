@@ -136,8 +136,10 @@ public class InvariantAuditor {
                 .description("Seconds since the last completed invariant audit, or since startup before the first")
                 .baseUnit("seconds")
                 .register(meters);
-        // The schedule, so InvariantAuditNotRunning compares the age with what this service was told.
+        // The schedule, so InvariantAuditNotRunning compares the age with what this service was told. Held strongly:
+        // a gauge keeps its object weakly, and nothing else keeps this Duration, so it read NaN once collected.
         Gauge.builder("freightflow.invariants.audit.interval", interval, Duration::toSeconds)
+                .strongReference(true)
                 .description("Seconds between scheduled invariant audits")
                 .baseUnit("seconds")
                 .register(meters);

@@ -155,6 +155,9 @@ class InvariantAuditorIntegrationTest {
                 .collect(Collectors.toMap(InvariantReport.Invariant::name, InvariantReport.Invariant::violations));
         assertThat(broken.holds()).isFalse();
         assertThat(violations).as(broken.toString()).allSatisfy((name, count) -> assertThat(count).as(name).isPositive());
+        // The interval gauge outlives a collection: it read NaN when it held its Duration weakly (the fire drill).
+        System.gc();
+        assertThat(meters.get("freightflow.invariants.audit.interval").gauge().value()).isEqualTo(86_400.0);
         assertThat(meters.get("freightflow.invariants.violations").tag("invariant", "holds-captured-once")
                 .gauge().value()).isPositive();
         assertThat(broken.invariants()).filteredOn(invariant -> invariant.name().equals("journal-entries-balance"))
