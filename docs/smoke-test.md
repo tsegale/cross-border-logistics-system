@@ -183,3 +183,22 @@ docker compose exec -T partner-simulator python -c "import urllib.request; urlli
 curl -s -H "$NAMIB_CUSTOMER" "${GATEWAY}/api/v1/shipments/${DCSA_SHIP}" | python -c 'import json,sys; print(json.load(sys.stdin)["status"])'
 # DELIVERED
 ```
+
+## Hardening (Phase 7)
+
+```bash
+# Every response carries the edge's security headers (ADR 0042), even a 404 a filter writes first
+curl -s -o /dev/null -D - -X POST -H "$OPERATOR" "${GATEWAY}/api/v1/holds" \
+  | grep -iE 'strict-transport|content-security|cross-origin-resource|x-content-type'
+# No origin is allowed across sites: the preflight carries no Access-Control-Allow-Origin
+curl -s -o /dev/null -D - -X OPTIONS -H "Origin: https://attacker.example" \
+  -H "Access-Control-Request-Method: GET" "${GATEWAY}/api/v1/shipments" | grep -i access-control || echo "none"
+# A deeply nested body is refused while it is parsed: 400 invalid-request-body, no parser detail
+python -c 'print("{\"a\":" * 40 + "1" + "}" * 40)' | curl -s -X POST -H "$CUSTOMER" \
+  -H "Content-Type: application/json" --data-binary @- "${GATEWAY}/api/v1/quotes"
+# Every invariant holds, across both services and the topics (ADR 0044)
+curl -s -H "$AUDITOR" "${GATEWAY}/api/v1/ledger/invariants"        # "holds": true
+python scripts/audit_invariants.py                                    # verdict: every invariant holds
+# Every database is backed up (ADR 0046): the stanza, its last full backup and its WAL archive
+docker compose exec banking-db pgbackrest --config=/tmp/pgbackrest/pgbackrest.conf --stanza=banking info
+```
