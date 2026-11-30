@@ -77,7 +77,7 @@ jobs:
           # Warm-up, discarded: the JIT, the pools and the caches, not the system's capacity.
           k6 run -q $(tokens) -e RATE=4 -e DURATION=1m -e RUN_TAG="warmup-$GITHUB_RUN_ID" benchmarks/k6/booking_knee.js || true
           missed=0
-          for rate in 4 8 16 24 32 48 64 96 128; do
+          for rate in 8 16 32 64 96 128 192 256 384 512; do
             k6 run -q $(tokens) -e RATE=$rate -e DURATION=2m -e RUN_TAG="knee-$GITHUB_RUN_ID-$rate" \
               -e SUMMARY_FILE="benchmarks/out/knee/knee-$rate.json" benchmarks/k6/booking_knee.js || true
             python3 benchmarks/knee_report.py benchmarks/out/knee > benchmarks/out/knee/knee.md

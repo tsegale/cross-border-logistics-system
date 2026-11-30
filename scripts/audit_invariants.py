@@ -39,7 +39,8 @@ AUDITS = {"banking": "/api/v1/ledger/invariants", "logistics": "/api/v1/logistic
 TOPIC = re.compile(r"^freightflow\.[a-z-]+\.v[0-9]+$")
 ADMIN_CLIENT = "/tmp/kafka-tls/admin.properties"
 # A tools JVM inside the broker's memory limit (ADR 0029): a small heap, no JIT tiers it does not need.
-TOOL_ENV = 'KAFKA_HEAP_OPTS=-Xmx64m KAFKA_JVM_PERFORMANCE_OPTS="-XX:+UseSerialGC -XX:TieredStopAtLevel=1"'
+# 96m: a soak's 90,000-record topic outran 64m; more would crowd the broker inside its 640m (ADR 0029).
+TOOL_ENV = 'KAFKA_HEAP_OPTS=-Xmx96m KAFKA_JVM_PERFORMANCE_OPTS="-XX:+UseSerialGC"'
 
 
 def audit(path: str, token: str) -> dict:
@@ -55,7 +56,7 @@ def captures(report: dict) -> dict[str, tuple[int, Decimal]]:
 
 def kafka(command: str) -> str:
     result = subprocess.run([*COMPOSE, "exec", "-T", "kafka", "bash", "-c", f"{TOOL_ENV} {command}"],
-                            capture_output=True, text=True, timeout=300)
+                            capture_output=True, text=True, timeout=1800)
     if result.returncode != 0:
         raise SystemExit(f"kafka: {command.split()[0]} failed: {result.stderr.strip()[-400:]}")
     return result.stdout

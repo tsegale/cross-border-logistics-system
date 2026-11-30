@@ -71,7 +71,7 @@ def serving_again(started: float) -> float:
     deadline = time.monotonic() + 900
     while time.monotonic() < deadline:
         try:
-            harness.call("operator", "GET", "/api/v1/accounts?size=1")
+            harness.call("operator", "GET", "/api/v1/approvals")
             return round(time.monotonic() - started, 1)
         except Exception:  # noqa: BLE001 not yet
             harness.TOKENS.forget("operator")

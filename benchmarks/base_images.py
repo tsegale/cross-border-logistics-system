@@ -55,18 +55,21 @@ def scan(image: str) -> dict:
     out = run("docker", "run", "--rm", "-v", "/var/run/docker.sock:/var/run/docker.sock", TRIVY, "image", "--quiet",
               "--scanners", "vuln", "--list-all-pkgs", "--format", "json", image, timeout=3600)
     data = json.loads(out)
-    severities, fixable, packages = {}, {}, {"os": 0, "java": 0}
+    # Per class: the base's own packages ("os") apart from the application's jars ("java"), which all three share.
+    findings = {"os": {}, "java": {}}
+    fixable = {"os": {}, "java": {}}
+    packages = {"os": 0, "java": 0}
     for result in data.get("Results", []):
         kind = "os" if result.get("Class") == "os-pkgs" else "java"
         packages[kind] += len(result.get("Packages", []) or [])
         for vulnerability in result.get("Vulnerabilities", []) or []:
             severity = vulnerability["Severity"]
-            severities[severity] = severities.get(severity, 0) + 1
+            findings[kind][severity] = findings[kind].get(severity, 0) + 1
             if vulnerability.get("FixedVersion"):
-                fixable[severity] = fixable.get(severity, 0) + 1
+                fixable[kind][severity] = fixable[kind].get(severity, 0) + 1
     os_info = data.get("Metadata", {}).get("OS", {})
     return {"os": f"{os_info.get('Family', '')} {os_info.get('Name', '')}".strip(), "packages": packages,
-            "vulnerabilities": severities, "fixable": fixable}
+            "vulnerabilities": findings, "fixable": fixable}
 
 
 def started(name: str) -> dict:
@@ -97,7 +100,7 @@ def started(name: str) -> dict:
         memory.append(float(re.match(r"([0-9.]+)", used).group(1)))
         try:
             harness.TOKENS.forget("operator")
-            harness.call("operator", "GET", "/api/v1/accounts?size=1")
+            harness.call("operator", "GET", "/api/v1/approvals")
             served.append(True)
         except Exception:  # noqa: BLE001 recorded
             served.append(False)

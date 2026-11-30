@@ -50,7 +50,7 @@ def compose(*args: str, env: dict | None = None, check: bool = True) -> str:
     result = subprocess.run([*COMPOSE, *args], capture_output=True, text=True, timeout=900,
                             env={**os.environ, **(env or {})})
     if check and result.returncode != 0:
-        raise RuntimeError(f"compose {' '.join(args)}: {result.stderr.strip()[-500:]}")
+        raise RuntimeError(f"compose {' '.join(args)}: {(result.stderr + result.stdout).strip()[-500:]}")
     return result.stdout
 
 
@@ -87,7 +87,8 @@ class Traffic(threading.Thread):
             try:
                 tracking, _ = harness.book(self.account, f"chaos-{self.tag}", number)
                 self.attempts.append(Attempt(time.time(), True, time.monotonic() - started, tracking))
-            except Exception as error:  # noqa: BLE001 every failure is counted with its reason
+            # SystemExit too: keycloak_token raises it when Keycloak refuses, and the thread must outlive that.
+            except (Exception, SystemExit) as error:  # noqa: BLE001 every failure is counted with its reason
                 reason = f"{error.code} {error.reason}" if isinstance(error, urllib.error.HTTPError) else type(error).__name__
                 harness.TOKENS.forget("customer-hanseatic-imports")
                 self.attempts.append(Attempt(time.time(), False, time.monotonic() - started, error=reason))
@@ -172,12 +173,13 @@ def clock_skew(seconds: int = 90, offset: str = "120s") -> str:
     return f"banking-service's clock {offset} ahead for {seconds} s (beyond its 30 s token tolerance), then restored"
 
 
-def certificate_expiry(lifetime: str = "3m") -> str:
+def certificate_expiry(lifetime: str = "6m") -> str:
+    # step-ca's provisioners issue nothing shorter than 5 minutes (minTLSCertDuration's default).
     compose("exec", "-T", "-e", f"CERT_LIFETIME={lifetime}", "cert-agent", "sh", "/etc/freightflow/tls/agent.sh",
             "issue", "banking-service")
     compose("stop", "ca")
     # Past its expiry, with no CA to renew it: callers must refuse the expired certificate.
-    time.sleep(240)
+    time.sleep(450)
     compose("up", "-d", "--wait", "--no-deps", "ca")
     compose("exec", "-T", "cert-agent", "sh", "/etc/freightflow/tls/agent.sh", "renew-all")
     return f"banking-service given a {lifetime} certificate, the CA stopped until it had expired, then started"

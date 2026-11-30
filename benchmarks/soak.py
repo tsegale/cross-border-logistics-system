@@ -51,6 +51,14 @@ def main() -> None:
     args = parser.parse_args()
     run = str(int(time.time()))
     _, account = harness.setup(run)
+    # setup() deposits 10 M EUR; a two-hour soak at 5/s books about 19 M of freight. Enough for the whole run, so
+    # every booking is paid rather than refused for funds (four eyes, ADR 0021).
+    needed = int(args.rate * args.hours * 3600 * 600)
+    approval = harness.call("operator", "POST", "/api/v1/approvals", {
+        "kind": "DEPOSIT", "account": account, "amount": needed, "currency": "EUR", "reference": f"SOAK-{run}"},
+        headers={"Idempotency-Key": f"soak-dep-{run}"}, expect=201)["id"]
+    harness.call("second-operator", "POST", f"/api/v1/approvals/{approval}/approval", {"comment": "soak"},
+                 headers={"Idempotency-Key": f"soak-approve-{run}"})
 
     results: list[tuple[float, bool, float, str]] = []
     lock = threading.Lock()
@@ -60,7 +68,7 @@ def main() -> None:
         try:
             tracking, _ = harness.book(account, f"soak-{run}", index)
             outcome = (time.time(), True, time.monotonic() - started, tracking)
-        except Exception as error:  # noqa: BLE001 counted, with its reason
+        except (Exception, SystemExit) as error:  # noqa: BLE001 counted, with its reason; SystemExit from a token
             outcome = (time.time(), False, time.monotonic() - started, f"{type(error).__name__}: {error}"[:200])
         with lock:
             results.append(outcome)
