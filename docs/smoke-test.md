@@ -177,9 +177,11 @@ Hamburg, one event a second. It pushes each one signed through the gateway, as a
 until the shipment is DELIVERED, with its payment captured at the pickup.
 
 ```bash
-docker compose exec -T partner-simulator python -c "import urllib.request; urllib.request.urlopen(urllib.request.Request(
-  'http://127.0.0.1:8090/_control/carrier/voyages', method='POST',
-  data=b'{\"containerNumber\":\"CSQU3054383\",\"origin\":\"NAWVB\",\"destination\":\"DEHAM\",\"intervalSeconds\":1}'))"
+# The simulator serves HTTPS from the internal CA too (ADR 0040), verified against the root it mounts
+docker compose exec -T partner-simulator python -c "import ssl, urllib.request; urllib.request.urlopen(urllib.request.Request(
+  'https://localhost:8090/_control/carrier/voyages', method='POST',
+  data=b'{\"containerNumber\":\"CSQU3054383\",\"origin\":\"NAWVB\",\"destination\":\"DEHAM\",\"intervalSeconds\":1}'),
+  context=ssl.create_default_context(cafile='/tls/ca.pem'))"
 curl -s -H "$NAMIB_CUSTOMER" "${GATEWAY}/api/v1/shipments/${DCSA_SHIP}" | python -c 'import json,sys; print(json.load(sys.stdin)["status"])'
 # DELIVERED
 ```
