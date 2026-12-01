@@ -172,6 +172,12 @@ def main() -> None:
     book(account, run, 300)
     before = holds()
     crashed_at = float(sql("banking", "SELECT extract(epoch FROM now())"))
+    # What the archive had at the crash: the RPO is the commits after the last segment archived.
+    archiver = sql("banking", "SELECT json_build_object('current_wal', pg_walfile_name(pg_current_wal_lsn()), "
+                              "'last_archived_wal', last_archived_wal, 'seconds_since_archived', "
+                              "round(extract(epoch FROM now() - last_archived_time)::numeric, 1), "
+                              "'failed_count', failed_count, 'last_failed_wal', last_failed_wal) "
+                              "FROM pg_stat_archiver")
     compose("kill", "-s", "SIGKILL", "banking-db")
     started = time.monotonic()
     compose("stop", "banking-service")
@@ -190,7 +196,8 @@ def main() -> None:
         "rto_seconds": rto, "holds_before_crash": len(before), "holds_after_restore": len(after_latest),
         "rpo_holds_lost": len(missing),
         # The age, at the crash, of the oldest commit the restore lost: the window of lost data.
-        "rpo_seconds": round(crashed_at - min(missing), 1) if missing else 0.0, "after_restore": lost,
+        "rpo_seconds": round(crashed_at - min(missing), 1) if missing else 0.0,
+        "archiver_at_crash": json.loads(archiver), "after_restore": lost,
         **settled_once()}
     log(f"restore 2: RTO {rto} s; RPO {result['latest']['rpo_holds_lost']} holds, "
         f"{result['latest']['rpo_seconds']} s of commits")
