@@ -83,6 +83,9 @@ jobs:
           for rate in 8 16 32 64 96 128 192 256 384 512; do
             k6 run -q $(tokens) -e RATE=$rate -e DURATION=2m -e RUN_TAG="knee-$GITHUB_RUN_ID-$rate" \
               -e SUMMARY_FILE="benchmarks/out/knee/knee-$rate.json" benchmarks/k6/booking_knee.js || true
+            # Payment must keep pace too, and each rate starts from an empty backlog.
+            python3 benchmarks/drain.py --json "benchmarks/out/knee/drain-$rate.json" --timeout 600 \
+              > "benchmarks/out/knee/drain-$rate.log" || true
             python3 benchmarks/knee_report.py benchmarks/out/knee > benchmarks/out/knee/knee.md
             if tail -n +3 benchmarks/out/knee/knee.md | grep -q "^| $rate |.*| no |$"; then
               missed=$((missed + 1))
