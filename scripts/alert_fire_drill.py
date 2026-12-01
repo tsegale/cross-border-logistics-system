@@ -141,12 +141,16 @@ class Watch(threading.Thread):
     def run(self) -> None:
         while not self.stop.is_set():
             try:
-                alerts = get(f"{PROMETHEUS}/api/v1/alerts")["data"]["alerts"]
-                now = {a["labels"]["alertname"] for a in alerts if a["state"] == "firing"}
+                alerts = [a for a in get(f"{PROMETHEUS}/api/v1/alerts")["data"]["alerts"] if a["state"] == "firing"]
+                now = {a["labels"]["alertname"] for a in alerts}
                 stamp = datetime.now(timezone.utc).isoformat(timespec="seconds")
                 for name in now - self.firing:
                     self.fired.setdefault(name, stamp)
-                    log(f"FIRING   {name}")
+                    # Which container, service or topic: an alert that fires for something the drill did not do
+                    # names it here.
+                    labels = sorted({f"{key}={value}" for a in alerts if a["labels"]["alertname"] == name
+                                     for key, value in a["labels"].items() if key not in ("alertname", "severity")})
+                    log(f"FIRING   {name} {' '.join(labels)}".rstrip())
                 for name in self.firing - now:
                     self.resolved[name] = stamp
                     log(f"resolved {name}")

@@ -62,6 +62,7 @@ jobs:
             | tar -xz -C "$RUNNER_TEMP"
           echo "$RUNNER_TEMP/k6-${K6_VERSION}-linux-amd64" >> "$GITHUB_PATH"
       - name: Start the stack with the benchmark overrides
+        timeout-minutes: 25
         run: |
           sed -e 's/change-me[^ ]*/ci-only-value/' .env.example > .env
           python3 scripts/generate_secrets.py
@@ -115,6 +116,7 @@ jobs:
           echo "$(lscpu | sed -n 's/^Model name:[[:space:]]*//p' | head -1), $(nproc) vCPUs, $(free -m | awk '/^Mem:/ {print $2}') MiB" \
             | tee benchmarks/out/soak/runner.txt
       - name: Start the stack with the benchmark overrides
+        timeout-minutes: 25
         run: |
           sed -e 's/change-me[^ ]*/ci-only-value/' .env.example > .env
           python3 scripts/generate_secrets.py
@@ -154,6 +156,7 @@ jobs:
           echo "$(lscpu | sed -n 's/^Model name:[[:space:]]*//p' | head -1), $(nproc) vCPUs, $(free -m | awk '/^Mem:/ {print $2}') MiB" \
             | tee chaos/runner.txt
       - name: Start the stack with Toxiproxy in two paths
+        timeout-minutes: 25
         run: |
           sed -e 's/change-me[^ ]*/ci-only-value/' .env.example > .env
           python3 scripts/generate_secrets.py
@@ -185,6 +188,7 @@ jobs:
           mkdir -p restore
           echo "$(lscpu | sed -n 's/^Model name:[[:space:]]*//p' | head -1), $(nproc) vCPUs, $(free -m | awk '/^Mem:/ {print $2}') MiB"             | tee restore/runner.txt
       - name: Start the stack
+        timeout-minutes: 25
         run: |
           sed -e 's/change-me[^ ]*/ci-only-value/' .env.example > .env
           python3 scripts/generate_secrets.py
@@ -214,6 +218,7 @@ jobs:
           mkdir -p base-images
           echo "$(lscpu | sed -n 's/^Model name:[[:space:]]*//p' | head -1), $(nproc) vCPUs, $(free -m | awk '/^Mem:/ {print $2}') MiB"             | tee base-images/runner.txt
       - name: Start the stack
+        timeout-minutes: 25
         run: |
           sed -e 's/change-me[^ ]*/ci-only-value/' .env.example > .env
           python3 scripts/generate_secrets.py
