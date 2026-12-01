@@ -105,7 +105,17 @@ jobs:
           # Every later compose command in this job sees the verified images.
           echo "COMPOSE_FILE=docker-compose.yml:compose.images.yml" >> "$GITHUB_ENV"
           { echo "## Signed images (ADR 0043)"; echo; echo '```'; cat images/verified.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
-      - run: docker compose up -d --wait --wait-timeout 900 ${{ env.PUBLISHED != 'true' && '--build' || '' }}
+      # Images first, so the start is timed alone: from no container and no volume to every healthcheck passing.
+      - name: Pull and build the images
+        run: |
+          docker compose pull --quiet --ignore-buildable
+          docker compose build --quiet
+      - name: Start the stack cold, timed
+        run: |
+          started=$(date +%s)
+          docker compose up -d --wait --wait-timeout 900
+          seconds=$(( $(date +%s) - started ))
+          echo "Cold docker compose up -d --wait: ${seconds} s on $(nproc) vCPUs" | tee -a "$GITHUB_STEP_SUMMARY"
       # ADR 0041, on the running containers: read-only, no capability, no-new-privileges, not root, no socket.
       - name: Every container is hardened
         run: python3 scripts/check_hardening.py
