@@ -3,8 +3,10 @@
 
 Samples, until it is stopped (SIGTERM or SIGINT, or the file given by --stop-file appears):
 
-- every container's memory as `docker stats` reports it (the cgroup's usage without its inactive page cache, which
-  is what the kernel compares with a container's limit), every --interval seconds;
+- every container's memory as `docker stats` reports it (the cgroup's usage without its inactive page cache), every
+  --interval seconds. It still counts the active page cache, which the kernel drops before it kills;
+- every container's resident memory, anonymous plus shared (`anon` + `shmem` of the cgroup's memory.stat, from
+  Docker's API on its socket): what cannot be given back, and what ContainerMemoryNearLimit watches (anonymous);
 - every Spring service's JVM from its own /actuator/prometheus, read inside its container (nothing is published):
   heap used and committed, non-heap used (metaspace, code cache, compressed class space), live threads, and its
   garbage collector's pause count, total and longest pause.
@@ -17,15 +19,18 @@ only.
 from __future__ import annotations
 
 import argparse
+import http.client
 import json
 import os
 import re
 import signal
+import socket
 import subprocess
 import sys
 import threading
 import time
 from pathlib import Path
+from urllib.parse import quote
 
 COMPOSE = os.environ.get("COMPOSE", "docker compose").split()
 PROJECT = os.environ.get("COMPOSE_PROJECT_NAME", "freightflow")
@@ -64,6 +69,42 @@ def containers() -> dict[str, float]:
             usage[service_of(name)] = mib(used)
             # The container's limit, or the host's memory when it has none.
             LIMITS[service_of(name)] = mib(limit)
+    return usage
+
+
+class DockerSocket(http.client.HTTPConnection):
+    def __init__(self) -> None:
+        super().__init__("localhost", timeout=10)
+
+    def connect(self) -> None:
+        self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self.sock.settimeout(10)
+        self.sock.connect(os.environ.get("DOCKER_SOCKET", "/var/run/docker.sock"))
+
+
+def docker_api(path: str):
+    connection = DockerSocket()
+    try:
+        connection.request("GET", path)
+        response = connection.getresponse()
+        body = response.read()
+    finally:
+        connection.close()
+    if response.status != 200:
+        raise OSError(f"docker {path}: {response.status}")
+    return json.loads(body)
+
+
+def resident() -> dict[str, float]:
+    """Anonymous plus shared memory per container, in MiB (cgroup v2; empty where Docker's socket is not there)."""
+    filters = quote(json.dumps({"label": [f"com.docker.compose.project={PROJECT}"]}))
+    usage = {}
+    for container in docker_api(f"/containers/json?filters={filters}"):
+        stats = docker_api(f"/containers/{container['Id']}/stats?stream=false&one-shot=true")
+        values = stats.get("memory_stats", {}).get("stats", {})
+        if "anon" in values:
+            name = service_of(container["Names"][0].lstrip("/"))
+            usage[name] = (values["anon"] + values.get("shmem", 0)) / 1024 ** 2
     return usage
 
 
@@ -122,6 +163,8 @@ def main() -> None:
         signal.signal(sig, lambda *_: stop.set())
 
     peaks: dict[str, float] = {}
+    resident_peaks: dict[str, float] = {}
+    resident_failed = False
     jvm_peaks: dict[str, dict[str, float]] = {}
     last_jvm: dict[str, dict[str, float]] = {}
     samples = 0
@@ -134,6 +177,16 @@ def main() -> None:
                 peaks[service] = max(peaks.get(service, 0.0), used)
         except (subprocess.CalledProcessError, ValueError) as error:
             print(f"memory_peaks: docker stats failed: {error}", file=sys.stderr)
+        if samples % args.jvm_every == 0 and not resident_failed:
+            try:
+                for service, used in resident().items():
+                    resident_peaks[service] = max(resident_peaks.get(service, 0.0), used)
+            except (FileNotFoundError, AttributeError) as error:
+                # No Unix socket (Docker Desktop on Windows): the table then has Docker's figure only.
+                print(f"memory_peaks: no resident memory without Docker's socket: {error}", file=sys.stderr)
+                resident_failed = True
+            except (OSError, ValueError) as error:
+                print(f"memory_peaks: resident memory: {error}", file=sys.stderr)
         if samples % args.jvm_every == 0:
             for service, port in JVMS.items():
                 try:
@@ -154,6 +207,7 @@ def main() -> None:
         "seconds": round(time.monotonic() - started, 1),
         "samples": samples,
         "containers_mib": {k: round(v, 1) for k, v in sorted(peaks.items())},
+        "resident_mib": {k: round(v, 1) for k, v in sorted(resident_peaks.items())},
         "limits_mib": {k: round(v, 1) for k, v in sorted(LIMITS.items())},
         "total_mib": round(sum(peaks.values()), 1),
         "jvm_peaks": {s: {k: round(v, 1) for k, v in p.items()} for s, p in sorted(jvm_peaks.items())},
@@ -164,13 +218,15 @@ def main() -> None:
     Path(args.json).write_text(json.dumps(result, indent=2) + "\n")
 
     print(f"{samples} samples over {result['seconds']} s\n")
-    print("| Container | Peak MiB | Limit MiB | Peak of limit |")
-    print("| --- | ---: | ---: | ---: |")
+    print("| Container | Peak MiB | Limit MiB | Peak of limit | Resident peak MiB | Resident of limit |")
+    print("| --- | ---: | ---: | ---: | ---: | ---: |")
     for service, used in sorted(peaks.items(), key=lambda item: -item[1]):
         limit = LIMITS.get(service, 0)
         share = f"{100 * used / limit:.0f} %" if limit else ""
-        print(f"| {service} | {used:.0f} | {limit:.0f} | {share} |")
-    print(f"| **sum of peaks** | **{result['total_mib']:.0f}** | | |\n")
+        held = resident_peaks.get(service)
+        held_cells = f"{held:.0f} | {100 * held / limit:.0f} %" if held is not None and limit else " | "
+        print(f"| {service} | {used:.0f} | {limit:.0f} | {share} | {held_cells} |")
+    print(f"| **sum of peaks** | **{result['total_mib']:.0f}** | | | **{sum(resident_peaks.values()):.0f}** | |\n")
     print("| JVM | GC | Heap used peak | Heap committed peak | Non-heap peak | Metaspace peak | Threads peak |"
           " GC pauses | GC total s | Longest pause ms |")
     print("| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |")
