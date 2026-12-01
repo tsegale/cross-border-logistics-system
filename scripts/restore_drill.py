@@ -4,7 +4,7 @@
    stopping banking until the gateway serves its accounts again. The restored database must hold exactly the holds
    that existed at T.
 2. To the latest archived WAL, after its database crashed (SIGKILL) and its volume was lost (emptied). RPO is what the
-   archive did not have yet: the holds and the seconds of commits lost.
+   archive did not have yet: the holds lost, and the age of the oldest of them at the crash.
 
 After each, scripts/after_restore.py puts the stack back in step: sequences moved past the topics, a REAUTHORISE
 for every hold the restore lost. Then nothing may be paid twice: every shipment has at most one active hold, the
@@ -49,6 +49,12 @@ def compose(*args: str) -> str:
 def sql(database: str, statement: str) -> str:
     return compose("exec", "-T", f"{database}-db", "sh", "-c",
                    f'psql -U "$POSTGRES_USER" -d {database} -v ON_ERROR_STOP=1 -qtAXc "{statement}"').strip()
+
+
+def holds() -> dict[str, float]:
+    """Every hold's id with the epoch of its creation."""
+    rows = sql("banking", "SELECT id || ' ' || extract(epoch FROM created_at) FROM holds")
+    return {hold: float(created) for hold, created in (row.split() for row in rows.splitlines() if row)}
 
 
 def pgbackrest(*args: str) -> str:
@@ -164,7 +170,8 @@ def main() -> None:
 
     log("restore 2: banking crashes; restored to the latest archived WAL")
     book(account, run, 300)
-    before = sql("banking", "SELECT count(*) || ' ' || extract(epoch FROM max(created_at)) FROM holds").split()
+    before = holds()
+    crashed_at = float(sql("banking", "SELECT extract(epoch FROM now())"))
     compose("kill", "-s", "SIGKILL", "banking-db")
     started = time.monotonic()
     compose("stop", "banking-service")
@@ -176,12 +183,14 @@ def main() -> None:
             "/etc/freightflow/postgres/restore.sh")
     compose("up", "-d", "--wait", "--no-deps", "banking-db", "banking-service")
     rto = serving_again(started)
-    after_latest = sql("banking", "SELECT count(*) || ' ' || extract(epoch FROM max(created_at)) FROM holds").split()
+    after_latest = holds()
+    missing = [created for hold, created in before.items() if hold not in after_latest]
     lost = after_restore("latest")
     result["latest"] = {
-        "rto_seconds": rto, "holds_before_crash": int(before[0]), "holds_after_restore": int(after_latest[0]),
-        "rpo_holds_lost": int(before[0]) - int(after_latest[0]),
-        "rpo_seconds": round(float(before[1]) - float(after_latest[1]), 1), "after_restore": lost,
+        "rto_seconds": rto, "holds_before_crash": len(before), "holds_after_restore": len(after_latest),
+        "rpo_holds_lost": len(missing),
+        # The age, at the crash, of the oldest commit the restore lost: the window of lost data.
+        "rpo_seconds": round(crashed_at - min(missing), 1) if missing else 0.0, "after_restore": lost,
         **settled_once()}
     log(f"restore 2: RTO {rto} s; RPO {result['latest']['rpo_holds_lost']} holds, "
         f"{result['latest']['rpo_seconds']} s of commits")
