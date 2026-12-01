@@ -121,6 +121,6 @@ store's 512, Kafka's 128 and these 512.
 
 The gateway was first raised to 384m, sized with the soak's 30 MiB of native memory. Under ZAP's active scan in CI
 (run 46548449761) it then held 363 of 384 MiB resident, with 132 of heap committed and 146 of non-heap: about 85 MiB
-native, Netty's direct buffers, TLS and the collector's own structures. Its native memory grows with concurrent
+native, Netty's direct buffers, TLS and the garbage collector's own structures. Its native memory grows with concurrent
 connections, which the soak's 5 bookings a second did not open; 512m covers the flood. ContainerMemoryNearLimit watches anonymous memory against the limit
 (runbook container-memory.md); usage with the page cache, `docker stats`' figure, stays on the dashboard only.
