@@ -72,6 +72,9 @@ runner, never only described.
     runners. Every booking settled and every invariant held; bookings succeeded again 4 to 6 s after each fault was
     removed. A Keycloak outage longer than a token's life stops customers until it is back, and a Redis outage
     stops bookings by design ([docs/chaos](docs/chaos/README.md)).
+  - **Knee:** 128 bookings a second accepted within the 500 ms SLO and paid as fast as they arrive, on a 4-vCPU
+    runner; past it every booking is still accepted and the backlog is paid off at about 220 a second
+    ([knee.md](docs/benchmarks/knee.md)).
   - **Soak:** 2 hours at 5 bookings a second, 36,000 bookings, none failed, p95 between 18.8 and 22.7 ms after the
     first ten minutes ([soak.md](docs/benchmarks/soak.md)).
   - **Alerts:** a fire drill triggered all 29 alerts on a hosted runner and every symptom alert resolved

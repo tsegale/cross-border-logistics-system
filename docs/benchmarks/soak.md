@@ -9,7 +9,7 @@ GitHub-hosted runner: Intel Xeon 6975P-C, 4 vCPUs, 15,701 MiB. The default stack
 (`benchmarks/compose.bench.yml`), at the memory limits of ADR 0029's Phase 7 section.
 
 5 bookings a second for 2 hours, through the gateway: a quote, then `POST /api/v1/shipments`, each paid by a hold
-in banking. The rate is far below the knee (192 to 256 a second, [knee.md](knee.md)), so what changes over the two
+in banking. The rate is far below the knee (128 a second accepted and paid, [knee.md](knee.md)), so what changes over the two
 hours is the system, not the load.
 
 | 10-minute window | Offered | Failed | p50 ms | p95 ms | p99 ms |
