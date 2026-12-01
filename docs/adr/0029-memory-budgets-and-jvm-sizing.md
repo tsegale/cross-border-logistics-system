@@ -36,6 +36,7 @@ and the benchmarks, with headroom; **every JVM sizes its heap from its own limit
 | objectstore | 512m | | | | SeaweedFS 4.55, master, volume server, filer and S3 gateway in one process (ADR 0046). At its first limit, 256m, it hit the limit 15,405 times during banking's first full backup, with 98 MiB anonymous resident and 256 MiB swapped: about 350 MiB in use, measured on the laptop |
 | debug-ports (profile debug) | 32m | | | | socat |
 | docker-api (profile observability) | 32m | | | | HAProxy, the read-only Docker API for the collector (ADR 0041) |
+| toxiproxy (chaos overlay) | 32m | | | | Go, relays two TCP paths for the chaos experiments (ADR 0045) |
 
 MiB throughout; smoke-test peaks from CI run 44887512287, benchmark peaks (payment flow at 16 VUs, the events suite
 with a broker outage) from run 44899628552 (Intel Xeon 6975P-C, 4 vCPUs); docs/benchmarks/memory.md. **The running default stack's limits
