@@ -102,9 +102,13 @@ class Traffic(threading.Thread):
         for attempt in inside:
             if not attempt.ok:
                 errors[attempt.error] = errors.get(attempt.error, 0) + 1
+        # A blocked attempt is one attempt however long it waits, so the success rate alone can hide an outage: the
+        # longest stretch of the window with no booking completed is the customer's view of it.
+        completed = [start, *sorted(a.at for a in ok), end]
         return {"attempts": len(inside), "succeeded": len(ok),
                 "success_rate": round(len(ok) / len(inside), 3) if inside else None,
                 "p95_seconds": round(harness.percentile(seconds, 95), 3) if seconds else None,
+                "longest_without_a_booking_seconds": round(max(b - a for a, b in zip(completed, completed[1:]))),
                 "errors": errors}
 
     def recovered_at(self, after: float) -> float | None:
@@ -180,9 +184,17 @@ def certificate_expiry(lifetime: str = "6m") -> str:
     compose("stop", "ca")
     # Past its expiry, with no CA to renew it: callers must refuse the expired certificate.
     time.sleep(450)
+    # TLS checks a certificate when a connection is opened. A new one, from logistics with its own certificate:
+    handshake = subprocess.run([*COMPOSE, "exec", "-T", "logistics-service", "curl", "-sS", "-o", "/dev/null",
+                                "-w", "%{http_code}", "--cacert", "/tls/ca.pem", "--cert", "/tls/cert.pem",
+                                "--key", "/tls/key.pem", "https://banking-service:8081/actuator/health"],
+                               capture_output=True, text=True, timeout=60)
+    refused = handshake.returncode != 0
+    seen = (handshake.stderr.strip() or f"HTTP {handshake.stdout.strip()}")[-200:]
     compose("up", "-d", "--wait", "--no-deps", "ca")
     compose("exec", "-T", "cert-agent", "sh", "/etc/freightflow/tls/agent.sh", "renew-all")
-    return f"banking-service given a {lifetime} certificate, the CA stopped until it had expired, then started"
+    return (f"banking-service given a {lifetime} certificate, the CA stopped until it had expired, then started; "
+            f"a new connection to banking after the expiry was {'refused' if refused else 'accepted'} ({seen})")
 
 
 EXPERIMENTS = {
