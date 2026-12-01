@@ -28,6 +28,10 @@ lost the ledger, and a bad migration or hand edit could not be undone. The Phase
   lost volume can cost.
 - **Base backups:** a full one when the stanza has none, then daily, keeping two. They are taken by a loop beside
   Postgres, as the certificate watcher already runs.
+- **A full backup as soon as a restore promotes a new timeline** (the loop compares the cluster's timeline with its
+  latest backup's). Without it, the only backup is on the old timeline. A crash before the new timeline's WAL is
+  archived then restores from that backup, replays the old timeline past the restore point, and brings back what the
+  restore rolled back: the drill found ten holds reappearing beside their reauthorisations (ADR 0045).
 - **The repository is a SeaweedFS S3 bucket:**
   - one stanza per database;
   - over TLS verified against the internal CA;

@@ -37,6 +37,10 @@ volume is what was lost.
 
 The database replays the archive up to the target and opens. Leave the service stopped until step 2 is done.
 
+After a restore to a point in time, the database takes a full backup on its new timeline as it starts (its log says
+"full backup of banking taken on its new timeline"). Until that line, a second loss of the volume restores the old
+timeline, rolled-back data included: wait for it before taking traffic.
+
 ## 2. Put the rest of the stack in step
 
 The restored database has forgotten everything after the restore point, and the rest of the stack has not:

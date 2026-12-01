@@ -37,6 +37,16 @@ watch_certificates() {
   done
 }
 
+# The timeline of the latest backup's first WAL segment, and the cluster's, both as 8 hex digits.
+backup_timeline() {
+  backup info --output=json | grep -o '"start":"[0-9A-F]\{24\}"' | tail -1 | cut -c10-17
+}
+
+current_timeline() {
+  psql -h /var/run/postgresql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -tAXc \
+    "SELECT lpad(upper(to_hex(timeline_id)), 8, '0') FROM pg_control_checkpoint()"
+}
+
 backup_loop() {
   until pg_isready -q -h /var/run/postgresql; do sleep 2; done
   # A second start finds the stanza; an archive that does not match this cluster fails here, loudly.
@@ -44,6 +54,12 @@ backup_loop() {
   if ! backup info --output=json | grep -q '"label"'; then
     backup backup --type=full > /dev/null && echo "backup: first full backup of $STANZA taken" \
       || echo "backup: the first full backup of $STANZA failed"
+  elif [ "$(backup_timeline)" != "$(current_timeline)" ]; then
+    # A point-in-time restore promoted a new timeline. Until it has a backup of its own, a later restore starts
+    # from the old timeline's backup, and if the new timeline's WAL is not yet archived, it replays the history
+    # this restore rolled back (ADR 0046).
+    backup backup --type=full > /dev/null && echo "backup: full backup of $STANZA taken on its new timeline" \
+      || echo "backup: the full backup of $STANZA on its new timeline failed"
   fi
   while sleep "${BACKUP_INTERVAL_SECONDS:-86400}"; do
     backup backup --type=full > /dev/null && echo "backup: full backup of $STANZA taken" \
