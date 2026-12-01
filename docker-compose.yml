@@ -533,7 +533,7 @@ services:
     <<: *hardened
     tmpfs:
       - /tmp:size=64m
-    mem_limit: 384m
+    mem_limit: 512m
     build: ./api-gateway
     environment:
       # OpenTelemetry (ADR 0030): exported only with infra/observability/observability.env (the otlp profile).

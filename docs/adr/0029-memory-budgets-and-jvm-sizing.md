@@ -22,7 +22,7 @@ and the benchmarks, with headroom; **every JVM sizes its heap from its own limit
 | banking-service | 640m | 609 | 377 | 419 | heap 35 %, Serial GC, metaspace 192m, 512k stacks. 512m with a 45 % heap until Phase 7 |
 | kafka | 640m | 488 | 421 of 448 (first limit) | 415 | `-Xms256m -Xmx256m`, Serial GC, a 16 MiB cleaner dedupe buffer. 512m until the rotation fix: a certificate reload runs `kafka-configs` in the broker's cgroup, and `memory.peak` reached the 512 MiB limit with 23 MiB swapped on the laptop; CI's broker went silent in that reload. At 640m the reload peaks at 502 MiB, steady state 391 to 415 MiB, measured on the laptop (Docker Desktop, 8 CPUs, 3.7 GiB VM) |
 | notification-service | 448m | 379 | 250 | 310 (327 of 352 on the laptop) | heap 35 %, Serial GC. 384m with a 45 % heap until Phase 7 |
-| api-gateway | 384m | 398 | 226 | 277 | heap 35 %, Serial GC, direct memory 48m (Netty's buffers). 320m with a 45 % heap until Phase 7 |
+| api-gateway | 512m | 398 | 226 | 277 | heap 35 %, Serial GC, direct memory 48m (Netty's buffers). 320m with a 45 % heap until Phase 7 |
 | banking-db | 192m | 312 | 85 | 108 | Postgres defaults (128 MB shared buffers) |
 | logistics-db | 192m | 128 | 84 | 124 | |
 | notification-db | 128m | 61 | 56 | 62 | |
@@ -109,13 +109,18 @@ memory, and at 45 % of the limit that was over the limit for three of the four:
 
 | JVM | Old limit | Heap max at 45 % | Non-heap peak (soak) | Native (resident less heap and non-heap) | Worst case | New limit | Heap max at 35 % | Worst case, share of the new limit |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| api-gateway | 320 | 144 | 159 | about 30 | about 333 | 384 | 134 | about 84 % |
+| api-gateway | 320 | 144 | 159 | about 85 under ZAP | about 388 | 512 | 179 | about 83 % |
 | banking-service | 512 | 230 | 241 | about 51 | about 522 | 640 | 224 | about 81 % |
 | logistics-service | 576 | 259 | 269 | about 79 | about 607 | 704 | 246 | about 84 % |
 | notification-service | 384 | 173 | 176 | about 30 | about 379 | 448 | 157 | about 81 % |
 
 MiB. Each new heap is above the soak's committed-heap peak (gateway 104, banking 164, logistics 200, notification 151).
 The gateway's direct memory, Netty's pooled buffers, which grow with a request flood, is capped at 48m. The running
-default stack's limits now add up to 4,944 MiB (kafka-init, which exits, aside): 3,920 above, plus the object
-store's 512, Kafka's 128 and these 384. ContainerMemoryNearLimit watches anonymous memory against the limit
+default stack's limits now add up to 5,072 MiB (kafka-init, which exits, aside): 3,920 above, plus the object
+store's 512, Kafka's 128 and these 512.
+
+The gateway was first raised to 384m, sized with the soak's 30 MiB of native memory. Under ZAP's active scan in CI
+(run 46548449761) it then held 363 of 384 MiB resident, with 132 of heap committed and 146 of non-heap: about 85 MiB
+native, Netty's direct buffers, TLS and the collector's own structures. Its native memory grows with concurrent
+connections, which the soak's 5 bookings a second did not open; 512m covers the flood. ContainerMemoryNearLimit watches anonymous memory against the limit
 (runbook container-memory.md); usage with the page cache, `docker stats`' figure, stays on the dashboard only.
