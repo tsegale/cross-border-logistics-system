@@ -50,9 +50,11 @@ MB as Docker reports an image's size; startup is Spring's "Started ... in" line,
   probe, as Keycloak's already is. That change would buy little while the scanner cannot see the chiselled image.
 
 ## Consequences
-- **The jars' findings are the same on every base**, so a base change cannot fix them; dependency updates can. CI
-  now lists each image's fixable HIGH findings without failing on them (ci.yml, "List HIGH findings with a fix").
-  It still fails on a fixable critical one.
+- **The jars' findings are the same on every base**, so a base change cannot fix them; dependency updates can. They
+  were Kafka's compression codecs, which kafka-clients brought in at fixable versions: lz4-java 1.11.2
+  (CVE-2026-106451) and snappy-java 1.1.10.7 (CVE-2026-108106, CVE-2026-93451). The three Kafka services now pin
+  1.11.4 and 1.1.10.9. CI lists each image's fixable HIGH findings without failing on them (ci.yml, "List HIGH
+  findings with a fix"), and still fails on a fixable critical one.
 - **The shell and `curl` stay in the images.** They are an attacker's tools after a compromise, which the
   containers' read-only root filesystems, dropped capabilities and non-root user (ADR 0041) constrain.
 - **To revisit** when Trivy reads Chisel's manifest, or when a Java healthcheck replaces `curl` in every service.
