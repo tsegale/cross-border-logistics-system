@@ -24,7 +24,10 @@ limits add up to.
   and 512/s. A rate keeps up when:
   - p95 of the booking stays within the 500 ms booking-latency SLO (docs/slo.md);
   - at most 0.5 % of bookings fail;
-  - k6 dropped no iterations, so the rate was in fact offered.
+  - k6 dropped no iterations, so the rate was in fact offered;
+  - payment kept pace: when the rate ends, at most five seconds of its bookings are still waiting for payment.
+    A booking is accepted before banking is asked, so the gateway alone can keep up with a rate that payment
+    cannot. The stack drains (`benchmarks/drain.py`) before the next rate, which starts from an empty backlog.
 
   Two rates in a row that do not keep up end the run; the knee is the last rate that kept up. Payers are 32 funded
   accounts used in turn, so one payer's row lock is not what is measured. The booking budget is raised for the run
@@ -66,5 +69,25 @@ limits add up to.
   - the heap's maximum, measured non-heap and native memory exceeded three JVMs' limits, and the gateway was
     OOM-killed under ZAP (ADR 0029);
   - the memory alert counted page cache (runbook container-memory.md);
-  - Postgres's default shared buffers could fill its container.
+  - Postgres's default shared buffers could fill its container;
+  - the auditor read each topic until it was idle, which a stack still publishing a backlog never is: it now reads to
+    the offsets at its start, and the knee waits for the backlog to drain (`benchmarks/drain.py`) and records how
+    long that took;
+  - CI's ZAP scan met the money routes' rate limit, and its SQL injection rule read a 429 against a 400 as a
+    manipulated query: the scan now runs past the limits;
+  - the restore drill's RPO counted idle time before the last batch; it is now the age, at the crash, of the oldest
+    commit lost;
+  - the payment relay sent one batch of 20 per 500 ms run, so bookings were paid at 40 a second at most, while the
+    gateway accepted them five times faster: the knee left 87,265 bookings waiting for payment. It now runs rounds
+    while each claims a full batch and banking answers, as the event relay does, and the knee drains its backlog
+    before the auditor;
+  - after a point-in-time restore the only backup was on the old timeline, so a crash soon after brought back the
+    holds the restore had rolled back: a database now takes a full backup when its timeline changes (ADR 0046).
+- **What the runs found and left as it is**, each on its experiment's page:
+  - a customer whose token expires while Keycloak is down cannot book until it is back (keycloak-down);
+  - a Redis outage is a booking outage, by ADR 0017's choice to fail closed (redis-down);
+  - an expired certificate breaks only new connections, so callers fail unevenly; the 6 h alert is the signal
+    (certificate-expiry).
+- **A success rate counts attempts, not time.** A customer blocked on one request is one attempt however long it
+  waits, so every chaos window also records its longest stretch without a booking.
 - **The results** are in docs/benchmarks/knee.md, soak.md and restore.md, and in docs/chaos.
