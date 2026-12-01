@@ -197,6 +197,8 @@ freightflow:
       relay-enabled: ${PAYMENT_RELAY_ENABLED:true}
       relay-interval: ${PAYMENT_RELAY_INTERVAL:500ms}
       batch-size: ${PAYMENT_RELAY_BATCH:20}
+      # Rounds per run while each claims a full batch, as the event relay does (ADR 0045)
+      max-rounds: ${PAYMENT_RELAY_MAX_ROUNDS:20}
       lease: ${PAYMENT_RELAY_LEASE:30s}
       max-attempts: ${PAYMENT_MAX_ATTEMPTS:8}
       retry-backoff: ${PAYMENT_RETRY_BACKOFF:1s}

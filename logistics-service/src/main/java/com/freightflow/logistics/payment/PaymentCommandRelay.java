@@ -70,8 +70,26 @@ public class PaymentCommandRelay {
     @Scheduled(fixedDelayString = "${freightflow.logistics.payments.relay-interval:500ms}")
     public void scheduledRelay() {
         if (enabled) {
-            relayOnce();
+            relayDue();
         }
+    }
+
+    /**
+     * Runs rounds until a round claims less than a full batch, a command gets no answer from banking, or
+     * {@code payments.max-rounds} is reached, as the event relay does. One batch per run would cap payments at
+     * {@code batch-size} per {@code relay-interval} however fast banking answers (ADR 0045). Returns how many
+     * commands it claimed.
+     */
+    public int relayDue() {
+        int claimed = 0;
+        for (int round = 0; round < properties.maxRounds(); round++) {
+            Round result = round();
+            claimed += result.claimed();
+            if (result.claimed() < properties.batchSize() || !result.allAnswered()) {
+                break;
+            }
+        }
+        return claimed;
     }
 
     /**
@@ -80,22 +98,30 @@ public class PaymentCommandRelay {
      * never overlaps the next one. Returns how many commands it claimed.
      */
     public int relayOnce() {
+        return round().claimed();
+    }
+
+    private Round round() {
         List<UUID> claimed = outbox.claimDue(properties.batchSize(), properties.lease());
-        List<Callable<Void>> sends = claimed.stream().<Callable<Void>>map(id -> () -> {
-            sendOne(id);
-            return null;
-        }).toList();
+        List<Callable<Boolean>> sends = claimed.stream().<Callable<Boolean>>map(id -> () -> sendOne(id)).toList();
+        boolean allAnswered = true;
         try {
-            for (Future<Void> done : executor.invokeAll(sends)) {
-                done.get();
+            for (Future<Boolean> done : executor.invokeAll(sends)) {
+                allAnswered &= done.get();
             }
         } catch (InterruptedException ex) {
             Thread.currentThread().interrupt();
+            allAnswered = false;
         } catch (ExecutionException ex) {
             // sendOne handles its own failures; anything here is a bug, and the lease brings the command back.
             log.error("Payment relay task failed", ex.getCause());
+            allAnswered = false;
         }
-        return claimed.size();
+        return new Round(claimed.size(), allAnswered);
+    }
+
+    /** How many commands a round claimed, and whether banking answered every one of them. */
+    private record Round(int claimed, boolean allAnswered) {
     }
 
     @PreDestroy
@@ -103,10 +129,11 @@ public class PaymentCommandRelay {
         executor.shutdown();
     }
 
-    private void sendOne(UUID id) {
+    /** Sends one command and records its outcome. Returns false when banking gave no answer. */
+    private boolean sendOne(UUID id) {
         PaymentCommand command = commands.findById(id).orElse(null);
         if (command == null || command.getStatus() != PaymentCommandStatus.PENDING) {
-            return;
+            return true;
         }
         // The command's idempotency key is its request id in both services' logs (ADR 0015), and in the events its
         // outcome causes. The call to banking continues the trace that enqueued the command (ADR 0030).
@@ -128,14 +155,16 @@ public class PaymentCommandRelay {
                     log.warn("{} for shipment {} not sent, retrying later: {}", command.getCommand(),
                             command.getShipmentId(), unknown.reason());
                     outbox.refundAttempt(id, clock.instant().plus(properties.retryBackoff()));
-                    return;
+                    return false;
                 }
                 try {
                     recorder.record(id, outcome);
                 } catch (RuntimeException ex) {
                     // The lease runs out and the command is sent again with the same key: banking replays its answer.
                     log.error("Could not record the outcome of payment command {}; it will be retried", id, ex);
+                    return false;
                 }
+                return !(outcome instanceof PaymentOutcome.Unknown);
             }
         } finally {
             span.end();
