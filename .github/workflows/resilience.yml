@@ -103,6 +103,9 @@ jobs:
           docker inspect -f '{{.Name}} running={{.State.Running}} exit={{.State.ExitCode}} oom={{.State.OOMKilled}} restarts={{.RestartCount}}' \
             $($COMPOSE ps -aq) | tee benchmarks/out/knee/containers.txt
           cat benchmarks/out/knee/memory-peaks.md
+      # Past the knee the stack accepted more than it paid for and published: how long it takes to catch up.
+      - name: The backlog drains
+        run: python3 benchmarks/drain.py --json benchmarks/out/knee/drain.json | tee benchmarks/out/knee/drain.log
       - name: Invariants hold after the load
         run: python3 scripts/audit_invariants.py --json benchmarks/out/knee/invariants.json
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
