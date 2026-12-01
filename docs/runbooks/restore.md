@@ -30,6 +30,11 @@ docker compose run --rm --no-deps --entrypoint /bin/sh banking-db /etc/freightfl
 docker compose up -d --wait banking-db
 ```
 
+A database that crashed leaves `postmaster.pid` in its data directory, and pgBackRest refuses to restore over it
+("unable to restore while PostgreSQL is running"). Check that no container of it runs (`docker compose ps
+banking-db`), then delete that one file through the same kind of one-off container, or empty the directory if the
+volume is what was lost.
+
 The database replays the archive up to the target and opens. Leave the service stopped until step 2 is done.
 
 ## 2. Put the rest of the stack in step

@@ -3,7 +3,7 @@
 1. To a point in time. Bookings before and after the point T, then banking restored to T. RTO is the time from
    stopping banking until the gateway serves its accounts again. The restored database must hold exactly the holds
    that existed at T.
-2. To the latest archived WAL, after its database crashed (SIGKILL), as if its volume were lost. RPO is what the
+2. To the latest archived WAL, after its database crashed (SIGKILL) and its volume was lost (emptied). RPO is what the
    archive did not have yet: the holds and the seconds of commits lost.
 
 After each, scripts/after_restore.py puts the stack back in step: sequences moved past the topics, a REAUTHORISE
@@ -40,7 +40,8 @@ def log(message: str) -> None:
 def compose(*args: str) -> str:
     result = subprocess.run([*COMPOSE, *args], capture_output=True, text=True, timeout=1800)
     if result.returncode != 0:
-        raise RuntimeError(f"compose {' '.join(args)}: {result.stderr.strip()[-800:]}")
+        # pgBackRest and the scripts report on stdout; both, so a refusal is never an empty message.
+        raise RuntimeError(f"compose {' '.join(args)}: {(result.stdout + result.stderr).strip()[-1500:]}")
     return result.stdout
 
 
@@ -153,6 +154,10 @@ def main() -> None:
     compose("kill", "-s", "SIGKILL", "banking-db")
     started = time.monotonic()
     compose("stop", "banking-service")
+    # The volume is lost: emptied, not removed, so that the drill needs no rights over Docker's volumes. A crashed
+    # database left on its volume would also keep postmaster.pid, which pgBackRest refuses to restore over.
+    compose("run", "--rm", "--no-deps", "--entrypoint", "/bin/sh", "banking-db", "-c",
+            'find "$PGDATA" -mindepth 1 -delete')
     compose("run", "--rm", "--no-deps", "--entrypoint", "/bin/sh", "banking-db",
             "/etc/freightflow/postgres/restore.sh")
     compose("up", "-d", "--wait", "--no-deps", "banking-db", "banking-service")
