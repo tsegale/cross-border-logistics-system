@@ -74,3 +74,17 @@ not record the runner's CPU; the step records it from the next run on.
 | All six | | 350 ms | 114 ms |
 
 There is no hosted-runner "before": the step was added in the same push as the warm-up.
+
+## The whole stack from nothing (Phase 7)
+
+CI's "Default stack starts" job pulls and builds every image first, then times `docker compose up -d --wait` alone:
+every container created, the CA issuing the first certificates, Kafka and its users, Keycloak importing its realm,
+each database migrated and each service warmed up and healthy.
+
+| CI run | Runner | Cold `up -d --wait` |
+| --- | --- | ---: |
+| 46552921900 | Intel Xeon 6975P-C, 4 vCPUs | 104 s |
+| 46548449761 | not recorded | 101 s |
+| 46544467288 | not recorded | 102 s |
+
+The runner's CPU is recorded with the time from run 46552921900 on.
