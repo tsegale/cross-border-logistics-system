@@ -5,6 +5,7 @@ import com.freightflow.gateway.support.TestIssuer;
 import com.github.tomakehurst.wiremock.WireMockServer;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.http.HttpHeaders;
@@ -12,6 +13,7 @@ import org.springframework.http.HttpMethod;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.web.reactive.server.WebTestClient;
+import reactor.netty.http.client.HttpClient;
 
 import javax.net.ssl.SSLSocket;
 import java.io.IOException;
@@ -63,6 +65,9 @@ class EdgeHardeningTest {
     @LocalServerPort
     private int port;
 
+    @Autowired
+    private HttpClient upstream;
+
     private WebTestClient client() {
         return TestIssuer.gateway(port).responseTimeout(Duration.ofSeconds(10)).build();
     }
@@ -112,6 +117,13 @@ class EdgeHardeningTest {
                 .header(HttpHeaders.AUTHORIZATION, TestIssuer.bearer(TestIssuer.customer()))
                 .exchange()
                 .expectHeader().doesNotExist(HttpHeaders.ACCESS_CONTROL_ALLOW_ORIGIN);
+    }
+
+    /** Docker's DNS answers with a 600 s TTL: uncapped, a service on a new address got no traffic for ten minutes. */
+    @Test
+    void theRoutesForgetAServicesAddressWithinSeconds() {
+        assertThat(upstream.configuration().getNameResolverProvider().cacheMaxTimeToLive())
+                .isEqualTo(Duration.ofSeconds(5));
     }
 
     @Test
