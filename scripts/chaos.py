@@ -237,11 +237,38 @@ def audit() -> dict:
     return verdict
 
 
+class Waiting(threading.Thread):
+    """How many bookings wait for their payment, every 5 s, read from logistics' database: the fault's effect on the
+    payment path, which the customer's booking (accepted before banking is asked) does not show."""
+
+    def __init__(self) -> None:
+        super().__init__(daemon=True)
+        self.samples: list[tuple[float, int]] = []
+        self.halt = threading.Event()
+
+    def run(self) -> None:  # noqa: D401 threading's own method
+        while not self.halt.is_set():
+            try:
+                count = compose("exec", "-T", "logistics-db", "sh", "-c",
+                                'psql -U "$POSTGRES_USER" -d logistics -qtAXc '
+                                "\"SELECT count(*) FROM shipments WHERE status = 'AWAITING_PAYMENT'\"")
+                self.samples.append((time.time(), int(count.strip())))
+            except (RuntimeError, ValueError, subprocess.TimeoutExpired) as error:
+                log(f"waiting: {error}")
+            self.halt.wait(5)
+
+    def peak(self, start: float, end: float) -> int | None:
+        counts = [count for at, count in self.samples if start <= at < end]
+        return max(counts) if counts else None
+
+
 def experiment(name: str, account: str, run: str) -> dict:
     fault, hypothesis = EXPERIMENTS[name]
     log(f"{name}: {hypothesis}")
     traffic = Traffic(account, f"{run}-{name}")
     traffic.start()
+    waiting = Waiting()
+    waiting.start()
     time.sleep(BASELINE_SECONDS)
     fault_start = time.time()
     note = fault(account=account, run=run) if name == "kill-kafka" else fault()
@@ -254,6 +281,7 @@ def experiment(name: str, account: str, run: str) -> dict:
     time.sleep(10)
     traffic.halt.set()
     traffic.join(timeout=60)
+    waiting.halt.set()
     end = time.time()
     booked = [a.tracking for a in traffic.attempts if a.ok]
     settled = settle(booked)
@@ -265,6 +293,10 @@ def experiment(name: str, account: str, run: str) -> dict:
         "after_fault": traffic.window(fault_end, end),
         "fault_seconds": round(fault_end - fault_start),
         "recovered_seconds_after_fault": round(recovered - fault_end) if recovered else None,
+        # Peak bookings waiting for payment: the steady state's, then the fault's.
+        "awaiting_payment_peak": {"steady_state": waiting.peak(fault_start - BASELINE_SECONDS, fault_start),
+                                  "during_fault": waiting.peak(fault_start, fault_end),
+                                  "after_fault": waiting.peak(fault_end, end)},
         "settled": settled,
         "invariants_hold": verdict.get("holds"),
         "audit": verdict,
