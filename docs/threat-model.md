@@ -1,4 +1,4 @@
-# Threat model (Phase 3; insider misuse and the broker added in Phase 4, telemetry in Phase 5, outside data in Phase 6; bounded inputs, the OWASP API Top 10, the supply chain and backups in Phase 7)
+# Threat model (Phase 3; insider misuse and the broker added in Phase 4, telemetry in Phase 5, outside data in Phase 6; bounded inputs, the OWASP API Top 10, the supply chain, backups, load and faults in Phase 7)
 
 STRIDE per trust boundary. Every threat names the control that stops it and the test or check that proves the
 control works. "Residual" is what remains, and where it is addressed.
@@ -237,9 +237,25 @@ identity. The `ca` and `keycloak` images are built in compose over pinned upstre
 | --- | --- | --- | --- |
 | Denial of service | A database volume is lost or corrupted | WAL archived continuously (at least every 60 s) and daily full backups to the object store, for every database; restore to the latest WAL or to a point in time (ADR 0046) | `scripts/restore_drill.py` (RPO and RTO measured, docs/benchmarks/restore.md) |
 | Information disclosure | The backups are read: the ledger, the customers' shipments | Encrypted by pgBackRest (AES-256-CBC) with a passphrase from `secrets/`; the object store takes TLS only, one S3 identity that may read, write and list; its other ports on its loopback | `infra/objectstore/start.sh`; `tls_probe.py` |
-| Tampering | Restoring to an earlier point pays something twice, or loses what consumers did | Idempotency keys, which go back with the ledger; a REAUTHORISE per lost hold, keyed per hold; sequences moved past the topics; a restored consumer's offsets reset to the point (`after_restore.py`) | The drill: no shipment holds twice, `after_restore.py` a second time changes nothing, the invariant audit passes |
+| Tampering | Restoring to an earlier point pays something twice, or loses what consumers did | Idempotency keys, which go back with the ledger; a REAUTHORISE per lost hold, keyed per hold; sequences moved past the topics; a restored consumer's offsets reset to the point (`after_restore.py`); a full backup as soon as a restore starts a new timeline, so a second restore never replays what the first rolled back | The drill: no shipment holds twice, `after_restore.py` a second time changes nothing, the invariant audit passes |
 | Repudiation | A restore silently drops money movements | The restore runbook lists every capture the restore lost, to collect by hand; the audit's capture totals compare both services | docs/runbooks/restore.md; `audit_invariants.py` |
 
 Residual: the object store runs on the same host as the databases. A lost host loses both, and the passphrase with
 the secrets. Production puts the repository in another region, with object lock, and the passphrase in a secrets
 manager (Phase 8).
+
+## 14. Load and faults (Phase 7)
+
+Measured on hosted runners by the Resilience workflow (ADR 0045); each experiment ends with the invariant auditor.
+
+| Threat | Scenario | Control | Verified by |
+| --- | --- | --- | --- |
+| Denial of service | Bookings arrive faster than payment settles them, and the backlog grows unseen | The payment relay runs rounds while each claims a full batch; the knee counts a rate only if payment keeps pace; outbox backlog and age are metrics with alerts | `PaymentCommandRelayTest`; docs/benchmarks/knee.md |
+| Denial of service | A dependency dies mid-booking: banking, its database, Kafka, the network between them | Bookings accepted before banking is asked; the payment outbox retries with the same key; the event outbox holds events until the broker is back | docs/chaos: kill-banking, partition-banking, slow-banking-db, kill-kafka |
+| Tampering | A fault leaves a booking half-done or paid twice | Every experiment waits for every booking to settle, then audits both services, their captures and every topic | `scripts/chaos.py`, `scripts/audit_invariants.py` |
+| Denial of service | A restarted container gets a new address and callers keep the old one | JVM DNS cache 5 s (1 s for a failure); the gateway resolves again every 5 s (`UpstreamDns`) | docs/chaos/kill-banking.md |
+
+Residual: Keycloak is a single point of failure for logins; an outage longer than a token's 300 s life stops the
+customers whose tokens expire (docs/chaos/keycloak-down.md). Redis down stops bookings, by the choice to fail closed
+(ADR 0017). An expired certificate refuses new connections while pooled ones keep working, so callers fail unevenly;
+the 6 h expiry alert is the control. Production runs Keycloak and Redis replicated (Phase 8).
