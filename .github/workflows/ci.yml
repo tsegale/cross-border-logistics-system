@@ -115,7 +115,8 @@ jobs:
           started=$(date +%s)
           docker compose up -d --wait --wait-timeout 900
           seconds=$(( $(date +%s) - started ))
-          echo "Cold docker compose up -d --wait: ${seconds} s on $(nproc) vCPUs" | tee -a "$GITHUB_STEP_SUMMARY"
+          cpu=$(grep -m1 'model name' /proc/cpuinfo | cut -d: -f2 | xargs)
+          echo "Cold docker compose up -d --wait: ${seconds} s on ${cpu}, $(nproc) vCPUs" | tee -a "$GITHUB_STEP_SUMMARY"
       # ADR 0041, on the running containers: read-only, no capability, no-new-privileges, not root, no socket.
       - name: Every container is hardened
         run: python3 scripts/check_hardening.py
