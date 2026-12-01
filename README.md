@@ -7,7 +7,7 @@ settles through an internal double-entry ledger with accounts in `NAD`, `ZAR` an
 Java 21, Spring Boot 4.2, Spring Cloud Gateway, PostgreSQL 17, Kafka, Docker. Built in phases; each phase ships
 with tests, CI, architecture decision records and measured numbers.
 
-> **Status:** Phase 6 (real-world data): FX is priced from the ECB's daily reference rates, with NAD under the CMA peg, a Bank of Namibia cross-check, a staleness rule and four-eyes quarantine. Quotes estimate duties and import VAT from dated TARIC and SACU subsets, with the EU-SADC EPA preference, and the ledger keeps them out of revenue. Carriers report container events in DCSA Track and Trace 2.2 through signed webhooks or polling, with a carrier simulator in compose. Phase 5 made the system observable; Phase 4 added events; Phase 3 identity; Phase 2 the payment saga; Phase 1 the ledger and shipments.
+> **Status:** Phase 7 (hardening): TLS on every hop with mutual TLS between services, least-privilege database roles and containers, bounded inputs, a pinned and signed supply chain, an invariant auditor, point-in-time recovery, and the stack's knee, a two-hour soak and eight chaos experiments measured on hosted runners. Phase 6 brought real-world data; Phase 5 observability; Phase 4 events; Phase 3 identity; Phase 2 the payment saga; Phase 1 the ledger and shipments.
 
 ## Architecture
 
@@ -31,6 +31,56 @@ with tests, CI, architecture decision records and measured numbers.
                                         ▼
                           notification-service :8083 ──SMTP──▶ Mailpit     (Phase 4; own Postgres)
 ```
+
+## Phase 7: hardening
+
+Phase 7 assumes something will go wrong: a container is compromised, a dependency is tampered with, a database is
+lost, traffic exceeds what the stack can take. Each control is tested, and each failure is measured on a GitHub-hosted
+runner, never only described.
+
+- **TLS on every hop** (ADR 0039, ADR 0040).
+  - An internal CA (step-ca) issues 24 h certificates.
+  - One agent renews them live, and every client verifies the name.
+  - The services accept mutual TLS only, from the callers they list by name.
+  - Postgres, Kafka, Redis, Keycloak, SMTP and the object store take TLS only.
+- **Least privilege** (ADR 0041).
+  - Each service connects as a role that may change rows only, never the schema. Append-only tables refuse it
+    `UPDATE` and `DELETE`.
+  - Containers run as non-root on read-only root filesystems, with every capability dropped.
+  - Consoles and debug ports are reachable on 127.0.0.1 only.
+- **Bounded inputs** (ADR 0042).
+  - Every public input has a limit and a test: bodies 1 MB (webhooks 256 KB), headers 16 KB, JSON depth 32, numbers to
+    64 digits.
+  - Unauthenticated routes have rate budgets of their own.
+  - A problem's `detail` never carries an internal message.
+- **A pinned, signed supply chain** (ADR 0043, ADR 0047).
+  - Every action is pinned to a commit SHA and every image to a digest.
+  - On main each image is signed keyless with cosign, with a signed SPDX SBOM and SLSA v1 provenance. CI's stack runs
+    only images whose signature and attestations verify.
+  - OpenSSF Scorecard runs weekly.
+  - A distroless and a chiselled runtime were measured against Alpine, and Alpine stays: Trivy cannot see a chiselled
+    image's packages.
+- **An invariant auditor** (ADR 0044). The rules the schema cannot express are checked across both services and every
+  topic: captured once, ledger reconciled, events gapless and in order. It runs daily and after every chaos
+  experiment and restore. A violation pages.
+- **Point-in-time recovery** (ADR 0046).
+  - pgBackRest archives every database's WAL to an encrypted S3 bucket at least every 60 s.
+  - A restore is one command, then `scripts/after_restore.py` puts the stack back in step without paying anything
+    twice.
+- **Load, soak and chaos** (ADR 0045). Each suite runs on its own runner, and each ends with the auditor.
+  - **Chaos:** eight faults, from a killed banking service to an expired certificate, each on at least two hosted
+    runners. Every booking settled and every invariant held; bookings succeeded again 4 to 6 s after each fault was
+    removed. A Keycloak outage longer than a token's life stops customers until it is back, and a Redis outage
+    stops bookings by design ([docs/chaos](docs/chaos/README.md)).
+  - **Soak:** 2 hours at 5 bookings a second, 36,000 bookings, none failed, p95 between 18.8 and 22.7 ms after the
+    first ten minutes ([soak.md](docs/benchmarks/soak.md)).
+  - **Alerts:** a fire drill triggered all 29 alerts on a hosted runner and every symptom alert resolved
+    ([docs/slo.md](docs/slo.md)).
+  - **Cold start:** `docker compose up -d --wait` from nothing takes 101 to 104 s on a hosted runner
+    ([cold-start.md](docs/benchmarks/cold-start.md)).
+- **What the runs found was fixed:** the gateway kept a restarted service's old address for up to 600 s; the payment
+  relay capped payments at 40 a second; a crash soon after a point-in-time restore brought back what it had rolled
+  back; three JVMs' memory limits were below their worst case. Each has its commit and its ADR line (ADR 0045).
 
 ## Phase 6: real-world data
 
@@ -591,8 +641,9 @@ Integration tests start their own PostgreSQL 17 in Testcontainers, so Docker mus
 | 3 | Security: Keycloak with organisations, token relay validated in every service, object-level authorisation, service-to-service credentials, caller-scoped idempotency, audit actors, threat model | Done |
 | 4 | Events: transactional outbox, Kafka with SCRAM and ACLs, JSON Schema contracts, notification service in German and English, retry and dead-letter topics, four-eyes approvals | Done |
 | 5 | Observability: OpenTelemetry traces, metrics and logs, Grafana dashboards, SLOs and alerts | Done |
-| 6 | Real-world data: ECB reference rates, duties and import VAT with the EPA preference, DCSA carrier tracking | Done (UN/LOCODE pending) |
-| 7 | Hardening: load and chaos tests, TLS and mTLS, cloud deployment | Planned |
+| 6 | Real-world data: ECB reference rates, duties and import VAT with the EPA preference, DCSA carrier tracking, UN/LOCODE | Done |
+| 7 | Hardening: TLS and mTLS, least privilege, bounded inputs, signed supply chain, invariant auditor, point-in-time recovery, load, soak and chaos | Done |
+| 8 | Cloud deployment: managed Postgres and Kafka, secrets manager, off-site backups with object lock | Planned |
 
 ## Repository layout
 
