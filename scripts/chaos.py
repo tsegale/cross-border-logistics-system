@@ -312,6 +312,9 @@ def experiment(name: str, account: str, run: str) -> dict:
         "settled": settled,
         "invariants_hold": verdict.get("holds"),
         "audit": verdict,
+        # Every attempt, seconds from the fault's start to its completion: what a window's totals summarise.
+        "attempts": [{"completed": round(a.at - fault_start, 1), "seconds": round(a.seconds, 2), "ok": a.ok,
+                      **({"error": a.error} if a.error else {})} for a in traffic.attempts],
     }
     log(f"{name}: recovered after {result['recovered_seconds_after_fault']} s; settled {settled['statuses']}; "
         f"invariants {'hold' if verdict.get('holds') else 'BROKEN'}")
