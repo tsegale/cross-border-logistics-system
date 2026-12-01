@@ -131,6 +131,7 @@ services:
     user: "70:70"
     environment:
       POSTGRES_DB: banking
+      POSTGRES_SHARED_BUFFERS: 48MB
       POSTGRES_USER: ${BANKING_DB_USER:?set in .env}
       POSTGRES_PASSWORD_FILE: /run/secrets/banking_db_password
       PGBACKREST_STANZA: banking
@@ -171,6 +172,7 @@ services:
     user: "70:70"
     environment:
       POSTGRES_DB: logistics
+      POSTGRES_SHARED_BUFFERS: 48MB
       POSTGRES_USER: ${LOGISTICS_DB_USER:?set in .env}
       POSTGRES_PASSWORD_FILE: /run/secrets/logistics_db_password
       PGBACKREST_STANZA: logistics

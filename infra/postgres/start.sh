@@ -62,7 +62,10 @@ if [ -n "$STANZA" ]; then
     -c "archive_timeout=${ARCHIVE_TIMEOUT_SECONDS:-60}" "$@"
 fi
 
+# Shared buffers are shared memory, which no page cache gives back: Postgres's default of 128 MB would fill a 128 MiB
+# container. A quarter of the container's limit (ADR 0029), set per database in compose.
 exec docker-entrypoint.sh postgres \
+  -c "shared_buffers=${POSTGRES_SHARED_BUFFERS:-32MB}" \
   -c ssl=on \
   -c ssl_cert_file="$TARGET/cert.pem" \
   -c ssl_key_file="$TARGET/key.pem" \
