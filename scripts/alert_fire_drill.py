@@ -338,9 +338,15 @@ def phase2_money(watch: Watch, account: str, run: str, second: str) -> None:
 def phase3_bookings(watch: Watch, account: str, run: str) -> None:
     log("phase 3: logistics' database stopped then paused, a container near its memory limit")
     hog = f"freightflow-drill-memory-{run}"
-    # awk holding a 60 MB string in a 64 MiB container: 92 % of its limit, measured on Docker 29.
+    # awk holding a 62 MB string (59.1 MiB) in a 64 MiB container: the alert counts anonymous memory only, so the
+    # string itself must pass 90 % of the limit. 60 MB (89 %) did not.
     subprocess.run(["docker", "run", "-d", "--rm", "--name", hog, "--memory", "64m", "alpine:3.22", "awk",
-                    'BEGIN { s = sprintf("%60000000s", ""); system("sleep 1200") }'], check=True, capture_output=True)
+                    'BEGIN { s = sprintf("%62000000s", ""); system("sleep 1200") }'], check=True, capture_output=True)
+    time.sleep(5)
+    anon = subprocess.run(["docker", "exec", hog, "awk", '$1 == "anon" { print $2 }', "/sys/fs/cgroup/memory.stat"],
+                          capture_output=True, text=True).stdout.strip()
+    log(f"memory hog: {int(anon) / 2**20:.1f} MiB anonymous, {int(anon) / 2**26:.0%} of its limit" if anon.isdigit()
+        else f"memory hog: anonymous memory not readable ({anon!r})")
     # Stopped: bookings fail with 503 within the connection timeout (availability). Paused: they wait on the database
     # and finish late once it is back (latency).
     # Quotes first: with the database down a quote fails too, and the booking (the SLI) would never be asked for.
