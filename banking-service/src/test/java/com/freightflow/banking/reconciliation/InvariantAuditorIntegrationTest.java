@@ -41,8 +41,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 /**
  * The invariant auditor (ADR 0044) passes a ledger that real requests wrote, and names each invariant a corrupted one
- * breaks. The corruption is planted as the database owner with triggers off, as only a bug, a restore or an operator
- * could; on a database of its own, so no other test ever sees it.
+ * breaks. The corruption is planted as the superuser with triggers off, as only a restore or an operator over the
+ * database container's socket could (ADR 0048); on a database of its own, so no other test ever sees it.
  */
 @SpringBootTest(properties = {
         "server.ssl.enabled=false",
@@ -67,10 +67,6 @@ class InvariantAuditorIntegrationTest {
         registry.add("spring.datasource.url", DATABASE::url);
         registry.add("spring.datasource.username", () -> "banking_app");
         registry.add("spring.datasource.password", () -> SharedContainers.APP_PASSWORD);
-        registry.add("spring.flyway.user", DATABASE::username);
-        registry.add("spring.flyway.password", DATABASE::password);
-        registry.add("spring.flyway.placeholders.app-password", () -> SharedContainers.APP_PASSWORD);
-        registry.add("spring.flyway.placeholders.monitoring-password", () -> "");
         registry.add("spring.kafka.bootstrap-servers", SharedContainers.KAFKA::bootstrapServers);
         registry.add("spring.ssl.bundle.pem.internal.truststore.certificate", TestCertificates::caPem);
         registry.add("spring.ssl.bundle.pem.internal.keystore.certificate",
@@ -135,7 +131,7 @@ class InvariantAuditorIntegrationTest {
                 .andExpect(status().isForbidden());
 
         UUID entry = UUID.randomUUID();
-        asOwnerWithoutTriggers("""
+        asSuperuserWithoutTriggers("""
                 -- A posting with no counterpart, to the clearing account behind its balance's back.
                 INSERT INTO journal_entries (id, entry_type, reference, created_at, actor_subject, actor_client_id)
                 VALUES ('%1$s', 'CAPTURE', 'planted', now(), 'test', 'test');
@@ -175,9 +171,13 @@ class InvariantAuditorIntegrationTest {
         return JSON.readTree(result.getResponse().getContentAsString()).get("id").asString();
     }
 
-    /** The owner, as a restore or a manual fix would write: `replica` turns off the ledger's own triggers. */
-    private static void asOwnerWithoutTriggers(String sql) throws Exception {
-        try (Connection connection = DriverManager.getConnection(DATABASE.url(), DATABASE.username(), DATABASE.password());
+    /**
+     * The superuser, as a restore or a manual fix would write: `replica` turns off the ledger's own triggers, and only a
+     * superuser may set it; the owner may not (ADR 0048).
+     */
+    private static void asSuperuserWithoutTriggers(String sql) throws Exception {
+        try (Connection connection = DriverManager.getConnection(DATABASE.url(),
+                SharedContainers.POSTGRES.getUsername(), SharedContainers.POSTGRES.getPassword());
              Statement statement = connection.createStatement()) {
             connection.setAutoCommit(false);
             statement.execute("SET LOCAL session_replication_role = replica");

@@ -94,14 +94,10 @@ class ReferenceRateFlowIntegrationTest {
         if (!SOURCES.isRunning()) {
             SOURCES.start();
         }
-        // The runtime role, and the owner for Flyway, as everywhere (ADR 0041).
+        // The runtime role, as everywhere (ADR 0041); IsolatedDatabase migrated it as the owner (ADR 0048).
         registry.add("spring.datasource.url", DATABASE::url);
         registry.add("spring.datasource.username", () -> "banking_app");
         registry.add("spring.datasource.password", () -> SharedContainers.APP_PASSWORD);
-        registry.add("spring.flyway.user", DATABASE::username);
-        registry.add("spring.flyway.password", DATABASE::password);
-        registry.add("spring.flyway.placeholders.app-password", () -> SharedContainers.APP_PASSWORD);
-        registry.add("spring.flyway.placeholders.monitoring-password", () -> "");
         registry.add("spring.kafka.bootstrap-servers", SharedContainers.KAFKA::bootstrapServers);
         // Every internal TLS peer (the broker, KafkaBroker) is verified against this JVM's test CA.
         registry.add("spring.ssl.bundle.pem.internal.truststore.certificate", TestCertificates::caPem);

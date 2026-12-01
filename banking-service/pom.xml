@@ -80,10 +80,11 @@
             <scope>runtime</scope>
         </dependency>
 
-        <!-- Schema migrations. Spring Boot 4 needs the starter: flyway-core alone no longer auto-configures. -->
+        <!-- Schema migrations, run only by the image's migrate mode (DatabaseMigration, ADR 0048). Flyway alone, not
+             the starter: without its auto-configuration the service cannot migrate, so it never needs the owner. -->
         <dependency>
-            <groupId>org.springframework.boot</groupId>
-            <artifactId>spring-boot-starter-flyway</artifactId>
+            <groupId>org.flywaydb</groupId>
+            <artifactId>flyway-core</artifactId>
         </dependency>
         <!-- Events on Kafka (ADR 0003); topics declared by the owning service (ADR 0022). -->
         <dependency>

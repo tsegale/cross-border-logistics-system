@@ -4,6 +4,10 @@ inspect), not on the compose file: its root filesystem read-only, every Linux ca
 no-new-privileges, a user other than root, and no Docker socket. docker-api, the read-only Docker API proxy, is the one
 container that runs as root, for the host's socket, and holds no capability either.
 
+No running container holds a database owner's password but that database's own (ADR 0048): the migrate containers that
+use it have exited by the time this runs, and a service mounts only its runtime role's. There is no superuser secret
+to hold: the databases' superuser has a password nobody keeps and logs in over the socket only.
+
     python scripts/check_hardening.py      # exits 1 if any container breaks a rule
 
 Standard library only.
@@ -17,6 +21,13 @@ import sys
 
 ROOT_ALLOWED = {"docker-api": "the host's Docker socket belongs to its root; no capability"}
 SOCKET_ALLOWED = {"docker-api"}
+# Each owner's password, and the one long-running container that may hold it: the database, which creates the owner.
+OWNER_SECRETS = {
+    "banking_db_password": "banking-db",
+    "logistics_db_password": "logistics-db",
+    "notification_db_password": "notification-db",
+    "keycloak_db_password": "keycloak-db",
+}
 
 
 def containers() -> list[dict]:
@@ -49,7 +60,21 @@ def problems(container: dict) -> list[str]:
     sockets = [m["Source"] for m in container.get("Mounts", []) if m.get("Source", "").endswith("docker.sock")]
     if sockets and service not in SOCKET_ALLOWED:
         found.append("mounts the Docker socket")
+    for secret in owner_secrets(container):
+        if OWNER_SECRETS[secret] != service:
+            found.append(f"holds the owner's password {secret}")
     return found
+
+
+def owner_secrets(container: dict) -> set[str]:
+    """The owners' passwords a container mounts, by the secret file's name or by where it is mounted."""
+    names = set()
+    for mount in container.get("Mounts", []):
+        for path in (mount.get("Source", ""), mount.get("Destination", "")):
+            name = path.replace("\\", "/").rsplit("/", 1)[-1]
+            if name in OWNER_SECRETS:
+                names.add(name)
+    return names
 
 
 def main() -> None:

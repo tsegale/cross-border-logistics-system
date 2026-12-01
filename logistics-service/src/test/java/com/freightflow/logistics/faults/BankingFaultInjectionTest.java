@@ -95,10 +95,34 @@ class BankingFaultInjectionTest {
     static final dasniko.testcontainers.keycloak.KeycloakContainer KEYCLOAK =
             com.freightflow.logistics.support.RealmKeycloak.container(NETWORK);
 
+    private static final String BANKING_OWNER_PASSWORD = "banking-owner-fault-test";
+    private static final String BANKING_APP_PASSWORD = "banking-app-fault-test";
+
+    /** banking's database as compose's (ADR 0048): the superuser postgres, the owner banking made by roles.sh. */
     static final PostgreSQLContainer BANKING_DB = new PostgreSQLContainer(DockerImageName.parse("postgres:17-alpine"))
             .withNetwork(NETWORK)
             .withNetworkAliases("banking-db")
-            .withDatabaseName("banking");
+            .withDatabaseName("banking")
+            .withUsername("postgres")
+            .withEnv("FREIGHTFLOW_DB_OWNER", "banking")
+            .withEnv("FREIGHTFLOW_DB_OWNER_PASSWORD_FILE", "/run/secrets/banking_db_password")
+            .withEnv("FREIGHTFLOW_DB_OWNER_MANAGES_ROLES", "true")
+            .withCopyToContainer(org.testcontainers.images.builder.Transferable.of(BANKING_OWNER_PASSWORD),
+                    "/run/secrets/banking_db_password")
+            .withCopyFileToContainer(org.testcontainers.utility.MountableFile.forHostPath("../infra/postgres/roles.sh"),
+                    "/etc/freightflow/postgres/roles.sh");
+
+    /** The banking image's migrate mode, run once before the service as compose's banking-migrate is. */
+    static final GenericContainer<?> BANKING_MIGRATE = new GenericContainer<>(DockerImageName.parse(BANKING_IMAGE))
+            .withNetwork(NETWORK)
+            .withCommand("migrate")
+            .withEnv(Map.of(
+                    "BANKING_DB_URL", "jdbc:postgresql://banking-db:5432/banking",
+                    "BANKING_DB_USER", "banking",
+                    "BANKING_DB_PASSWORD", BANKING_OWNER_PASSWORD,
+                    "BANKING_DB_APP_PASSWORD", BANKING_APP_PASSWORD))
+            .withStartupCheckStrategy(new org.testcontainers.containers.startupcheck.OneShotStartupCheckStrategy()
+                    .withTimeout(Duration.ofMinutes(3)));
 
     static final GenericContainer<?> BANKING = new GenericContainer<>(DockerImageName.parse(BANKING_IMAGE))
             .withNetwork(NETWORK)
@@ -130,12 +154,12 @@ class BankingFaultInjectionTest {
         com.freightflow.logistics.support.RealmKeycloak.addOperatorTestClient(KEYCLOAK, TEST_OPERATOR, TEST_OPERATOR_SECRET);
         com.freightflow.logistics.support.RealmKeycloak.addOperatorTestClient(KEYCLOAK, TEST_CHECKER, TEST_CHECKER_SECRET);
         BANKING_DB.start();
+        com.freightflow.logistics.support.SharedContainers.setUpRoles(BANKING_DB);
+        BANKING_MIGRATE.start();
         BANKING.withEnv(Map.of(
                 "BANKING_DB_URL", "jdbc:postgresql://banking-db:5432/banking",
-                "BANKING_DB_USER", BANKING_DB.getUsername(),
-                "BANKING_DB_PASSWORD", BANKING_DB.getPassword(),
-                // banking connects as its runtime role, which its migrations create (ADR 0041).
-                "BANKING_DB_APP_PASSWORD", "banking-app-fault-test",
+                // banking connects as its runtime role only; its migrate mode created it (ADR 0041, 0048).
+                "BANKING_DB_APP_PASSWORD", BANKING_APP_PASSWORD,
                 "KEYCLOAK_ISSUER_URI", com.freightflow.logistics.support.RealmKeycloak.ISSUER,
                 "KEYCLOAK_JWK_SET_URI", "http://keycloak:8080/realms/freightflow/protocol/openid-connect/certs",
                 // No broker on this network: banking starts without one, as it does when Kafka is down (ADR 0022).
@@ -175,6 +199,7 @@ class BankingFaultInjectionTest {
     static void stopNetworkSharers() {
         TOXIPROXY.stop();
         BANKING.stop();
+        BANKING_MIGRATE.stop();
         BANKING_DB.stop();
         KEYCLOAK.stop();
     }

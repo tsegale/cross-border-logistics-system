@@ -10,12 +10,16 @@
 # With PGBACKREST_STANZA set, it also archives every WAL segment to the object store and takes base backups
 # (ADR 0046): a full one at start when the stanza has none, then one every BACKUP_INTERVAL_SECONDS.
 # archive_timeout bounds the data a lost volume can cost to that many seconds of commits (the RPO).
+#
+# Once the server takes writes, roles.sh sets up the superuser and the owner (ADR 0048); the healthcheck passes only
+# after it has, and the backups start only then.
 set -eu
 . /etc/freightflow/postgres/backup.sh
 
 SOURCE="${TLS_SOURCE:-/tls}"
 TARGET="${TLS_TARGET:-/var/lib/postgresql/tls}"
 CHECK="${TLS_CHECK_SECONDS:-60}"
+ROLES_READY=/var/run/postgresql/freightflow-roles-ready
 
 copy_certificates() {
   mkdir -p "$TARGET"
@@ -47,8 +51,14 @@ current_timeline() {
     "SELECT lpad(upper(to_hex(timeline_id)), 8, '0') FROM pg_control_checkpoint()"
 }
 
+# Retried until it succeeds: a database recovering from a restore is read-only until it is promoted.
+roles_loop() {
+  until pg_isready -q -h /var/run/postgresql && sh /etc/freightflow/postgres/roles.sh; do sleep 3; done
+  touch "$ROLES_READY"
+}
+
 backup_loop() {
-  until pg_isready -q -h /var/run/postgresql; do sleep 2; done
+  until [ -f "$ROLES_READY" ]; do sleep 2; done
   # A second start finds the stanza; an archive that does not match this cluster fails here, loudly.
   backup stanza-create > /dev/null || echo "backup: stanza-create failed for $STANZA"
   if ! backup info --output=json | grep -q '"label"'; then
@@ -69,6 +79,15 @@ backup_loop() {
 
 copy_certificates
 watch_certificates &
+rm -f "$ROLES_READY"
+roles_loop &
+
+# A new volume's superuser gets a password nobody keeps: it logs in only over the socket (pg_hba.conf, ADR 0048),
+# and the image refuses to initialise without one.
+if [ ! -s "$PGDATA/PG_VERSION" ]; then
+  POSTGRES_PASSWORD="$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n')"
+  export POSTGRES_PASSWORD
+fi
 
 if [ -n "$STANZA" ]; then
   backup_config "$TARGET/ca.pem"

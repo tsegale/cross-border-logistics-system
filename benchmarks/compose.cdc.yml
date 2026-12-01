@@ -9,6 +9,9 @@
 # a measurement, not a deployment, and adds no principal to infra/kafka/acls.conf.
 services:
   logistics-db:
+    environment:
+      # Debezium logs in as the owner, which reads the write-ahead log only with REPLICATION (roles.sh, ADR 0048).
+      FREIGHTFLOW_DB_OWNER_REPLICATION: "true"
     # Arguments to Postgres: infra/postgres/start.sh starts the server with TLS and passes these on.
     command:
       - -c

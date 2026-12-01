@@ -25,6 +25,10 @@ ISSUER = "https://token.actions.githubusercontent.com"
 WORKFLOW = ".github/workflows/ci.yml"
 
 
+# The services whose image also runs as a one-shot migrate container (ADR 0048).
+MIGRATES = {"banking-service": "banking-migrate", "logistics-service": "logistics-migrate",
+            "notification-service": "notification-migrate"}
+
 def run(command: list[str]) -> subprocess.CompletedProcess:
     return subprocess.run(command, capture_output=True, text=True, timeout=300)
 
@@ -81,9 +85,12 @@ def main() -> None:
         sys.exit(1)
 
     # Compose runs the verified digests, never a build: !reset drops each service's build section.
+    # A service's migrate container runs the same image (ADR 0048).
     lines = ["# Written by scripts/verify_images.py: the images CI verified, by digest (ADR 0043).", "services:"]
     for service, reference in images.items():
         lines += [f"  {service}:", f"    image: {reference}", "    build: !reset null", "    pull_policy: always"]
+        if service in MIGRATES:
+            lines += [f"  {MIGRATES[service]}:", f"    image: {reference}", "    pull_policy: always"]
     Path(args.override).write_text("\n".join(lines) + "\n")
     print(f"{args.override}: {len(images)} images by digest")
 

@@ -132,8 +132,11 @@ services:
     environment:
       POSTGRES_DB: banking
       POSTGRES_SHARED_BUFFERS: 48MB
-      POSTGRES_USER: ${BANKING_DB_USER:?set in .env}
-      POSTGRES_PASSWORD_FILE: /run/secrets/banking_db_password
+      # The superuser logs in over the socket only; the owner, no superuser, is made by roles.sh (ADR 0048).
+      POSTGRES_USER: postgres
+      FREIGHTFLOW_DB_OWNER: ${BANKING_DB_USER:?set in .env}
+      FREIGHTFLOW_DB_OWNER_PASSWORD_FILE: /run/secrets/banking_db_password
+      FREIGHTFLOW_DB_OWNER_MANAGES_ROLES: "true"
       PGBACKREST_STANZA: banking
     secrets: [banking_db_password, backup_s3_access_key, backup_s3_secret_key, backup_cipher_pass]
     volumes:
@@ -151,7 +154,7 @@ services:
       objectstore:
         condition: service_healthy
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      test: ["CMD", "/bin/sh", "/etc/freightflow/postgres/healthcheck.sh"]
       interval: 5s
       timeout: 5s
       retries: 12
@@ -173,8 +176,11 @@ services:
     environment:
       POSTGRES_DB: logistics
       POSTGRES_SHARED_BUFFERS: 48MB
-      POSTGRES_USER: ${LOGISTICS_DB_USER:?set in .env}
-      POSTGRES_PASSWORD_FILE: /run/secrets/logistics_db_password
+      # The superuser logs in over the socket only; the owner, no superuser, is made by roles.sh (ADR 0048).
+      POSTGRES_USER: postgres
+      FREIGHTFLOW_DB_OWNER: ${LOGISTICS_DB_USER:?set in .env}
+      FREIGHTFLOW_DB_OWNER_PASSWORD_FILE: /run/secrets/logistics_db_password
+      FREIGHTFLOW_DB_OWNER_MANAGES_ROLES: "true"
       PGBACKREST_STANZA: logistics
     secrets: [logistics_db_password, backup_s3_access_key, backup_s3_secret_key, backup_cipher_pass]
     volumes:
@@ -192,7 +198,7 @@ services:
       objectstore:
         condition: service_healthy
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      test: ["CMD", "/bin/sh", "/etc/freightflow/postgres/healthcheck.sh"]
       interval: 5s
       timeout: 5s
       retries: 12
@@ -213,8 +219,11 @@ services:
     user: "70:70"
     environment:
       POSTGRES_DB: notification
-      POSTGRES_USER: ${NOTIFICATION_DB_USER:?set in .env}
-      POSTGRES_PASSWORD_FILE: /run/secrets/notification_db_password
+      # The superuser logs in over the socket only; the owner, no superuser, is made by roles.sh (ADR 0048).
+      POSTGRES_USER: postgres
+      FREIGHTFLOW_DB_OWNER: ${NOTIFICATION_DB_USER:?set in .env}
+      FREIGHTFLOW_DB_OWNER_PASSWORD_FILE: /run/secrets/notification_db_password
+      FREIGHTFLOW_DB_OWNER_MANAGES_ROLES: "true"
       PGBACKREST_STANZA: notification
     secrets: [notification_db_password, backup_s3_access_key, backup_s3_secret_key, backup_cipher_pass]
     volumes:
@@ -232,7 +241,7 @@ services:
       objectstore:
         condition: service_healthy
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      test: ["CMD", "/bin/sh", "/etc/freightflow/postgres/healthcheck.sh"]
       interval: 5s
       timeout: 5s
       retries: 12
@@ -257,8 +266,10 @@ services:
     user: "70:70"
     environment:
       POSTGRES_DB: keycloak
-      POSTGRES_USER: keycloak
-      POSTGRES_PASSWORD_FILE: /run/secrets/keycloak_db_password
+      # As the services' databases (ADR 0048), but Keycloak migrates its own schema at start, so it keeps the owner.
+      POSTGRES_USER: postgres
+      FREIGHTFLOW_DB_OWNER: keycloak
+      FREIGHTFLOW_DB_OWNER_PASSWORD_FILE: /run/secrets/keycloak_db_password
       PGBACKREST_STANZA: keycloak
     secrets: [keycloak_db_password, backup_s3_access_key, backup_s3_secret_key, backup_cipher_pass]
     volumes:
@@ -276,7 +287,7 @@ services:
       objectstore:
         condition: service_healthy
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U keycloak -d keycloak"]
+      test: ["CMD", "/bin/sh", "/etc/freightflow/postgres/healthcheck.sh"]
       interval: 5s
       timeout: 5s
       retries: 12
@@ -348,12 +359,49 @@ services:
       start_interval: 3s
 
   # ---------------- Services ----------------
+  # The image's migrate mode (ADR 0048): Flyway as the owner, then it exits; banking-service starts only after it
+  # succeeded, and never holds the owner's password. On Kubernetes the same image runs as a Job before each rollout.
+  banking-migrate:
+    <<: *hardened
+    tmpfs:
+      - /tmp:size=16m
+    mem_limit: 256m
+    image: freightflow-banking-service
+    # Built by banking-service; never pulled from a registry under this local name.
+    pull_policy: never
+    command: ["migrate"]
+    environment:
+      JAVA_OPTS: >-
+        -XX:MaxRAMPercentage=50 -XX:+ExitOnOutOfMemoryError -XX:+UseSerialGC -XX:TieredStopAtLevel=1
+      BANKING_DB_URL: jdbc:postgresql://banking-db:5432/banking?sslmode=verify-full&sslrootcert=/tls/ca.pem
+      BANKING_DB_USER: ${BANKING_DB_USER:?set in .env}
+    secrets:
+      # The owner's, to migrate; the runtime and monitoring roles' passwords, which afterMigrate.sql sets (ADR 0041).
+      - banking_db_password
+      - banking_db_app_password
+      - db_monitoring_password
+    volumes:
+      # The internal CA's root, to verify the database by name (ADR 0039).
+      - type: volume
+        source: certs
+        target: /tls
+        read_only: true
+        volume:
+          subpath: banking-service
+    depends_on:
+      cert-agent:
+        condition: service_healthy
+      banking-db:
+        condition: service_healthy
+    restart: "no"
+
   banking-service:
     <<: *hardened
     tmpfs:
       - /tmp:size=64m
     mem_limit: 640m
     build: ./banking-service
+    image: freightflow-banking-service
     environment:
       # OpenTelemetry (ADR 0030): exported only with infra/observability/observability.env (the otlp profile).
       SPRING_PROFILES_ACTIVE: ${SPRING_PROFILES_ACTIVE:-default}
@@ -367,8 +415,6 @@ services:
         -XX:+ExitOnOutOfMemoryError ${JAVA_GC:--XX:+UseSerialGC}
         -Dsun.net.inetaddr.ttl=5 -Dsun.net.inetaddr.negative.ttl=1
       BANKING_DB_URL: jdbc:postgresql://banking-db:5432/banking?sslmode=verify-full&sslrootcert=/tls/ca.pem
-      BANKING_DB_USER: ${BANKING_DB_USER:?set in .env}
-      # The password is the secret file banking_db_password, read through Spring's config tree.
       # pessimistic | conditional-update (ADR 0005). The benchmark switches it by recreating this container.
       TRANSFER_LOCKING_STRATEGY: ${TRANSFER_LOCKING_STRATEGY:-pessimistic}
       # locked | unlocked | sharded (ADR 0010); unset keeps the service default.
@@ -394,10 +440,8 @@ services:
       FX_MAX_AGE_WORKING_DAYS: ${FX_MAX_AGE_WORKING_DAYS:-2}
       FX_REFRESH_INTERVAL: ${FX_REFRESH_INTERVAL:-15m}
     secrets:
-      # The owner's password runs the migrations; the service connects as banking_app (ADR 0041).
-      - banking_db_password
+      # Its runtime role's only: the owner's is banking-migrate's (ADR 0048).
       - banking_db_app_password
-      - db_monitoring_password
       - source: kafka_banking_password
         target: kafka_password
     volumes:
@@ -408,6 +452,8 @@ services:
         volume:
           subpath: banking-service
     depends_on:
+      banking-migrate:
+        condition: service_completed_successfully
       cert-agent:
         condition: service_healthy
       banking-db:
@@ -429,12 +475,49 @@ services:
       start_period: 420s
       start_interval: 3s
 
+  # The image's migrate mode (ADR 0048): Flyway as the owner, then it exits; logistics-service starts only after it
+  # succeeded, and never holds the owner's password. On Kubernetes the same image runs as a Job before each rollout.
+  logistics-migrate:
+    <<: *hardened
+    tmpfs:
+      - /tmp:size=16m
+    mem_limit: 256m
+    image: freightflow-logistics-service
+    # Built by logistics-service; never pulled from a registry under this local name.
+    pull_policy: never
+    command: ["migrate"]
+    environment:
+      JAVA_OPTS: >-
+        -XX:MaxRAMPercentage=50 -XX:+ExitOnOutOfMemoryError -XX:+UseSerialGC -XX:TieredStopAtLevel=1
+      LOGISTICS_DB_URL: jdbc:postgresql://logistics-db:5432/logistics?sslmode=verify-full&sslrootcert=/tls/ca.pem
+      LOGISTICS_DB_USER: ${LOGISTICS_DB_USER:?set in .env}
+    secrets:
+      # The owner's, to migrate; the runtime and monitoring roles' passwords, which afterMigrate.sql sets (ADR 0041).
+      - logistics_db_password
+      - logistics_db_app_password
+      - db_monitoring_password
+    volumes:
+      # The internal CA's root, to verify the database by name (ADR 0039).
+      - type: volume
+        source: certs
+        target: /tls
+        read_only: true
+        volume:
+          subpath: logistics-service
+    depends_on:
+      cert-agent:
+        condition: service_healthy
+      logistics-db:
+        condition: service_healthy
+    restart: "no"
+
   logistics-service:
     <<: *hardened
     tmpfs:
       - /tmp:size=64m
     mem_limit: 704m
     build: ./logistics-service
+    image: freightflow-logistics-service
     environment:
       # OpenTelemetry (ADR 0030): exported only with infra/observability/observability.env (the otlp profile).
       SPRING_PROFILES_ACTIVE: ${SPRING_PROFILES_ACTIVE:-default}
@@ -448,8 +531,7 @@ services:
         -XX:+ExitOnOutOfMemoryError ${JAVA_GC:--XX:+UseSerialGC}
         -Dsun.net.inetaddr.ttl=5 -Dsun.net.inetaddr.negative.ttl=1
       LOGISTICS_DB_URL: jdbc:postgresql://logistics-db:5432/logistics?sslmode=verify-full&sslrootcert=/tls/ca.pem
-      LOGISTICS_DB_USER: ${LOGISTICS_DB_USER:?set in .env}
-      # Its database password and its client secret for Keycloak are secret files (ADR 0019).
+      # Its runtime role's password and its client secret for Keycloak are secret files (ADR 0019).
       # Internal network only: holds and captures are not routed by the gateway.
       BANKING_SERVICE_URI: https://banking-service:8081
       # The clock-skew experiment (docs/chaos) moves this service's clock; zero otherwise.
@@ -466,10 +548,8 @@ services:
       # The simulated carrier's certificate is the internal CA's; a real carrier's is checked against public roots.
       DCSA_SSL_BUNDLE: internal
     secrets:
-      # The owner's password runs the migrations; the service connects as logistics_app (ADR 0041).
-      - logistics_db_password
+      # Its runtime role's only: the owner's is logistics-migrate's (ADR 0048).
       - logistics_db_app_password
-      - db_monitoring_password
       - logistics_client_secret
       # The carrier simulator's DCSA subscription secret (ADR 0037).
       - dcsa_carrier_secret
@@ -483,6 +563,8 @@ services:
         volume:
           subpath: logistics-service
     depends_on:
+      logistics-migrate:
+        condition: service_completed_successfully
       cert-agent:
         condition: service_healthy
       kafka-init:
@@ -776,12 +858,49 @@ services:
       timeout: 5s
       retries: 12
 
+  # The image's migrate mode (ADR 0048): Flyway as the owner, then it exits; notification-service starts only after it
+  # succeeded, and never holds the owner's password. On Kubernetes the same image runs as a Job before each rollout.
+  notification-migrate:
+    <<: *hardened
+    tmpfs:
+      - /tmp:size=16m
+    mem_limit: 256m
+    image: freightflow-notification-service
+    # Built by notification-service; never pulled from a registry under this local name.
+    pull_policy: never
+    command: ["migrate"]
+    environment:
+      JAVA_OPTS: >-
+        -XX:MaxRAMPercentage=50 -XX:+ExitOnOutOfMemoryError -XX:+UseSerialGC -XX:TieredStopAtLevel=1
+      NOTIFICATION_DB_URL: jdbc:postgresql://notification-db:5432/notification?sslmode=verify-full&sslrootcert=/tls/ca.pem
+      NOTIFICATION_DB_USER: ${NOTIFICATION_DB_USER:?set in .env}
+    secrets:
+      # The owner's, to migrate; the runtime and monitoring roles' passwords, which afterMigrate.sql sets (ADR 0041).
+      - notification_db_password
+      - notification_db_app_password
+      - db_monitoring_password
+    volumes:
+      # The internal CA's root, to verify the database by name (ADR 0039).
+      - type: volume
+        source: certs
+        target: /tls
+        read_only: true
+        volume:
+          subpath: notification-service
+    depends_on:
+      cert-agent:
+        condition: service_healthy
+      notification-db:
+        condition: service_healthy
+    restart: "no"
+
   notification-service:
     <<: *hardened
     tmpfs:
       - /tmp:size=64m
     mem_limit: 448m
     build: ./notification-service
+    image: freightflow-notification-service
     environment:
       # OpenTelemetry (ADR 0030): exported only with infra/observability/observability.env (the otlp profile).
       SPRING_PROFILES_ACTIVE: ${SPRING_PROFILES_ACTIVE:-default}
@@ -795,7 +914,6 @@ services:
         -XX:+ExitOnOutOfMemoryError ${JAVA_GC:--XX:+UseSerialGC}
         -Dsun.net.inetaddr.ttl=5 -Dsun.net.inetaddr.negative.ttl=1
       NOTIFICATION_DB_URL: jdbc:postgresql://notification-db:5432/notification?sslmode=verify-full&sslrootcert=/tls/ca.pem
-      NOTIFICATION_DB_USER: ${NOTIFICATION_DB_USER:?set in .env}
       KEYCLOAK_ISSUER_URI: ${KEYCLOAK_PUBLIC_URL:-https://127.0.0.1:8080}/realms/freightflow
       KEYCLOAK_JWK_SET_URI: https://keycloak:8443/realms/freightflow/protocol/openid-connect/certs
       KAFKA_BOOTSTRAP_SERVERS: kafka:29092
@@ -806,10 +924,8 @@ services:
       SMTP_STARTTLS: "true"
       SMTP_USERNAME: freightflow
     secrets:
-      # The owner's password runs the migrations; the service connects as notification_app (ADR 0041).
-      - notification_db_password
+      # Its runtime role's only: the owner's is notification-migrate's (ADR 0048).
       - notification_db_app_password
-      - db_monitoring_password
       - smtp_password
       - source: kafka_notification_password
         target: kafka_password
@@ -821,6 +937,8 @@ services:
         volume:
           subpath: notification-service
     depends_on:
+      notification-migrate:
+        condition: service_completed_successfully
       cert-agent:
         condition: service_healthy
       kafka-init:

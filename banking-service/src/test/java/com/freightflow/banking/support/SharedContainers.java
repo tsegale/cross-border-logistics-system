@@ -1,10 +1,15 @@
 package com.freightflow.banking.support;
 
+import com.freightflow.banking.migration.DatabaseMigration;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.testcontainers.containers.Container;
+import org.testcontainers.images.builder.Transferable;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 import org.testcontainers.utility.DockerImageName;
+import org.testcontainers.utility.MountableFile;
 
+import java.io.IOException;
 import java.time.Duration;
 
 /**
@@ -15,8 +20,25 @@ public final class SharedContainers {
 
     private static final Duration STARTUP_TIMEOUT = Duration.ofMinutes(2);
 
+    /** The owner: owns the schema and migrates it, never a superuser (ADR 0048). */
+    public static final String OWNER = "banking";
+    public static final String OWNER_PASSWORD = "banking-owner-test-password";
+    private static final String OWNER_PASSWORD_FILE = "/run/secrets/banking_db_password";
+    private static final String ROLES_SCRIPT = "/etc/freightflow/postgres/roles.sh";
+
+    /**
+     * Compose's roles (ADR 0048): the superuser postgres, and an owner that is not one, set up by the database image's
+     * own infra/postgres/roles.sh; the schema migrated by the image's migrate mode, {@link DatabaseMigration}.
+     */
     public static final PostgreSQLContainer POSTGRES = new PostgreSQLContainer(
             DockerImageName.parse("postgres:17-alpine"))
+            .withDatabaseName("banking")
+            .withUsername("postgres")
+            .withEnv("FREIGHTFLOW_DB_OWNER", OWNER)
+            .withEnv("FREIGHTFLOW_DB_OWNER_PASSWORD_FILE", OWNER_PASSWORD_FILE)
+            .withEnv("FREIGHTFLOW_DB_OWNER_MANAGES_ROLES", "true")
+            .withCopyToContainer(Transferable.of(OWNER_PASSWORD), OWNER_PASSWORD_FILE)
+            .withCopyFileToContainer(MountableFile.forHostPath("../infra/postgres/roles.sh"), ROLES_SCRIPT)
             // Several cached Spring contexts (one per posting mode, ADR 0010) each keep a pool open.
             .withCommand("postgres", "-c", "max_connections=400")
             .withStartupTimeout(STARTUP_TIMEOUT);
@@ -26,7 +48,29 @@ public final class SharedContainers {
 
     static {
         POSTGRES.start();
+        setUpRoles(POSTGRES);
+        migrate(POSTGRES.getJdbcUrl());
         KAFKA.start();
+    }
+
+    /** Runs infra/postgres/roles.sh in the container, as the database image's start.sh does (ADR 0048). */
+    public static void setUpRoles(org.testcontainers.containers.GenericContainer<?> container) {
+        try {
+            Container.ExecResult result = container.execInContainer("sh", ROLES_SCRIPT);
+            if (result.getExitCode() != 0) {
+                throw new IllegalStateException("roles.sh failed: " + result.getStdout() + result.getStderr());
+            }
+        } catch (IOException ex) {
+            throw new IllegalStateException("Could not run roles.sh", ex);
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException("Interrupted running roles.sh", ex);
+        }
+    }
+
+    /** Migrates a database of this container as the owner, as the migrate container does. */
+    public static void migrate(String jdbcUrl) {
+        DatabaseMigration.migrate(new DatabaseMigration.Settings(jdbcUrl, OWNER, OWNER_PASSWORD, APP_PASSWORD, ""));
     }
 
     @DynamicPropertySource
@@ -46,28 +90,25 @@ public final class SharedContainers {
         registry.add("freightflow.kafka.password", () -> KAFKA.password("banking"));
     }
 
-    /** The runtime role's password in the tests; the container's own superuser is the owner that migrates. */
+    /** The runtime role's password in the tests. */
     public static final String APP_PASSWORD = "banking-app-test-password";
 
     /**
-     * The service connects as its runtime role, banking_app, and Flyway migrates as the owner, as in compose (ADR 0041):
-     * a grant the code needs and the migration forgot fails a test, not production. Not a service connection, which
-     * would log the service in as the container's superuser.
+     * The service connects as its runtime role, banking_app, as in compose (ADR 0041), on a schema the static
+     * initialiser migrated as the owner (ADR 0048): a grant the code needs and the migration forgot fails a
+     * test, not production. Not a service connection, which would log the service in as the container's
+     * superuser.
      */
     public static void database(DynamicPropertyRegistry registry) {
         registry.add("spring.datasource.url", POSTGRES::getJdbcUrl);
         registry.add("spring.datasource.username", () -> "banking_app");
         registry.add("spring.datasource.password", () -> APP_PASSWORD);
-        registry.add("spring.flyway.user", POSTGRES::getUsername);
-        registry.add("spring.flyway.password", POSTGRES::getPassword);
-        registry.add("spring.flyway.placeholders.app-password", () -> APP_PASSWORD);
-        registry.add("spring.flyway.placeholders.monitoring-password", () -> "");
     }
 
     /** The owner's connection, for what the runtime role may not do: a test's setup, or a check of a trigger. */
     public static org.springframework.jdbc.core.JdbcTemplate owner() {
         return new org.springframework.jdbc.core.JdbcTemplate(new org.springframework.jdbc.datasource.DriverManagerDataSource(
-                POSTGRES.getJdbcUrl(), POSTGRES.getUsername(), POSTGRES.getPassword()));
+                POSTGRES.getJdbcUrl(), OWNER, OWNER_PASSWORD));
     }
 
     private SharedContainers() {

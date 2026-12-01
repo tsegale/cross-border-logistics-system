@@ -10,7 +10,7 @@ import java.util.UUID;
 /**
  * A database of its own in the shared PostgreSQL container, for a test whose rows other tests must never see and that
  * must never see theirs: reference rates are never deleted (ADR 0034), so tests that store them cannot share
- * {@link IntegrationTest}'s database. Flyway migrates it when the test's context starts.
+ * {@link IntegrationTest}'s database. The owner's, and migrated as it, as the shared one is (ADR 0048).
  */
 public final class IsolatedDatabase {
 
@@ -26,7 +26,7 @@ public final class IsolatedDatabase {
         try (Connection connection = DriverManager.getConnection(SharedContainers.POSTGRES.getJdbcUrl(),
                 SharedContainers.POSTGRES.getUsername(), SharedContainers.POSTGRES.getPassword());
              Statement statement = connection.createStatement()) {
-            statement.execute("CREATE DATABASE " + name);
+            statement.execute("CREATE DATABASE " + name + " OWNER " + SharedContainers.OWNER);
         } catch (SQLException ex) {
             throw new IllegalStateException("Could not create test database " + name, ex);
         }
@@ -34,18 +34,21 @@ public final class IsolatedDatabase {
         int query = base.indexOf('?');
         String withoutQuery = query < 0 ? base : base.substring(0, query);
         String host = withoutQuery.substring(0, withoutQuery.lastIndexOf('/') + 1);
-        return new IsolatedDatabase(host + name + (query < 0 ? "" : base.substring(query)));
+        IsolatedDatabase database = new IsolatedDatabase(host + name + (query < 0 ? "" : base.substring(query)));
+        SharedContainers.migrate(database.url());
+        return database;
     }
 
     public String url() {
         return url;
     }
 
+    /** The owner, for what the runtime role may not do. */
     public String username() {
-        return SharedContainers.POSTGRES.getUsername();
+        return SharedContainers.OWNER;
     }
 
     public String password() {
-        return SharedContainers.POSTGRES.getPassword();
+        return SharedContainers.OWNER_PASSWORD;
     }
 }

@@ -22,8 +22,7 @@ class DropImportDutiesMigrationTest {
     @Test
     void v2ExpiresQuotesThatCarriedADutyAndDropsTheDutyColumns() {
         DriverManagerDataSource dataSource = new DriverManagerDataSource(
-                SharedContainers.POSTGRES.getJdbcUrl(), SharedContainers.POSTGRES.getUsername(),
-                SharedContainers.POSTGRES.getPassword());
+                SharedContainers.POSTGRES.getJdbcUrl(), SharedContainers.OWNER, SharedContainers.OWNER_PASSWORD);
         JdbcTemplate jdbc = new JdbcTemplate(dataSource);
         jdbc.execute("DROP SCHEMA IF EXISTS " + SCHEMA + " CASCADE");
 

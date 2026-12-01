@@ -1,7 +1,9 @@
 package com.freightflow.banking.support;
 
+import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.context.ApplicationContext;
 import org.springframework.jdbc.core.JdbcTemplate;
 
 import java.util.List;
@@ -11,7 +13,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
  * The service runs as banking_app, not as the owner (ADR 0041): it reads and writes rows, never the schema, and may
- * not even attempt to change the ledger's history; the collector's monitoring role reads statistics only.
+ * not even attempt to change the ledger's history; the collector's monitoring role reads statistics only. The service
+ * cannot migrate, and the owner that does is no superuser (ADR 0048).
  */
 class DatabaseRolesIntegrationTest extends IntegrationTest {
 
@@ -20,6 +23,32 @@ class DatabaseRolesIntegrationTest extends IntegrationTest {
 
     @Autowired
     private JdbcTemplate jdbcTemplate;
+
+    @Autowired
+    private ApplicationContext context;
+
+    @Test
+    void theServiceCannotSwitchOffTheLedgersTriggers() {
+        assertThatThrownBy(() -> jdbcTemplate.execute("ALTER TABLE postings DISABLE TRIGGER trg_postings_append_only"))
+                .hasStackTraceContaining("must be owner");
+        assertThatThrownBy(() -> jdbcTemplate.execute("ALTER TABLE journal_entries DISABLE TRIGGER ALL"))
+                .hasStackTraceContaining("must be owner");
+        // Replica mode fires no ordinary trigger; only a superuser may set it.
+        assertThatThrownBy(() -> jdbcTemplate.execute("SET session_replication_role = replica"))
+                .hasStackTraceContaining("permission denied");
+        assertThatThrownBy(() -> jdbcTemplate.execute("DROP TRIGGER trg_postings_append_only ON postings"))
+                .hasStackTraceContaining("must be owner");
+    }
+
+    @Test
+    void theServiceHasNoFlywayAndTheOwnerIsNoSuperuser() {
+        assertThat(context.getBeanNamesForType(Flyway.class)).isEmpty();
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT rolsuper FROM pg_roles WHERE rolname = ?", Boolean.class, SharedContainers.OWNER)).isFalse();
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT pg_get_userbyid(datdba) FROM pg_database WHERE datname = current_database()", String.class))
+                .isEqualTo(SharedContainers.OWNER);
+    }
 
     @Test
     void theServiceIsItsRuntimeRoleWithoutAnyPowerOverTheSchema() {
