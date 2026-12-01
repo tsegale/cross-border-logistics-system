@@ -79,6 +79,9 @@ service pages once.
 stack: it changes an account's balance, stops Mailpit and notification-service while bookings continue, publishes a
 hold event for a shipment notification has not seen, stops banking's database while transfers continue, stops Kafka,
 stops and then pauses logistics' database while bookings continue, and fills a container to 92 % of its memory limit.
+Since Phases 6 and 7 the balance change also trips the invariant auditor, and the drill leaves the reference rates
+stale and off the peg, sends a forged carrier notification, takes the carrier's events API down, and issues Kafka a
+certificate with a 1 h lifetime, under the alert's 6 h threshold.
 It then undoes each and waits for the alerts to resolve. Two conditions are simulated in the database, because causing
 them for real takes a crash at an exact moment or minutes of backoff: a parked payment command and an email in UNKNOWN.
 Their fixes are the real operator actions (a retry, a resend with the duplicate acknowledged, a redrive). The
@@ -89,6 +92,53 @@ with a database down the scrape timed out and the request metrics of that very o
 since, ADR 0031). And Tempo's search returns trace ids without leading zeros, which the CI trace check now pads.
 
 ### Evidence
+
+Run [46565327751](https://github.com/tsegale/cross-border-logistics-system/actions/runs/46565327751), 2026-12-01,
+GitHub-hosted runner (Intel Xeon 6975P-C, 4 vCPUs, 15,701 MiB), 03:04:10 to 04:19:42 UTC, **passed: every one of the 29
+alerts fired, and every symptom alert resolved**; Alertmanager sent 49 emails to the on-call address. Times UTC.
+
+| Alert | Fired | Resolved |
+| --- | --- | --- |
+| ServiceDown | 03:04:10 | 03:17:40 |
+| LedgerDrift | 03:04:30 | 03:04:50 |
+| InvariantViolated | 03:04:30 | 03:04:50 |
+| EmailsFailing | 03:06:30 | 03:22:20 |
+| FxReferenceRateStale | 03:10:20 | 03:45:40 |
+| FxReferenceRateQuarantined | 03:10:20 | 03:45:50 |
+| InvariantAuditNotRunning | 03:13:20 | 04:19:01 |
+| ConsumerLagHigh | 03:16:30 | 03:17:40 |
+| EmailDeliveryBudgetBurnFast | 03:19:50 | 04:01:51 |
+| EmailsUnknown | 03:21:20 | 03:23:30 |
+| DeadLettersWaiting | 03:23:10 | 03:24:00 |
+| ReconciliationNotRunning | 03:25:20 | 04:19:01 |
+| TransferAvailabilityBudgetBurnFast | 03:26:10 | 03:57:41 |
+| GatewayUpstreamErrors | 03:29:10 | 03:49:20 |
+| PaymentCommandsParked | 03:29:50 | 03:33:20 |
+| OutboxStuck | 03:31:00 | 03:32:00 |
+| EmailDeliveryBudgetBurnSlow | 03:32:50 | (burn-rate) |
+| ApprovalsNearExpiry | 03:33:00 | 03:33:20 |
+| BookingAvailabilityBudgetBurnFast | 03:35:50 | 04:14:41 |
+| TransferAvailabilityBudgetBurnSlow | 03:39:10 | (burn-rate) |
+| BookingLatencyBudgetBurnFast | 03:39:40 | 04:14:41 |
+| ContainerMemoryNearLimit | 03:43:20 | 03:49:20 |
+| BookingAvailabilityBudgetBurnSlow | 03:48:50 | (burn-rate) |
+| BookingLatencyBudgetBurnSlow | 03:49:10 | (burn-rate) |
+| CustomsTariffReviewOverdue | 04:00:51 | 04:01:21 |
+| CarrierWebhookSignaturesFailing | 04:01:21 | 04:11:01 |
+| CarrierWebhooksRateLimited | 04:01:21 | 04:11:01 |
+| CarrierPollingBehind | 04:07:51 | 04:09:51 |
+| CertificateNotRenewed | 04:18:41 | 04:19:41 |
+
+This run's fast burns stayed in the drill long enough to clear; the four slow burns were still firing at the end, as
+intended. Phase 7 changed two things the drill relies on:
+- **ContainerMemoryNearLimit counts anonymous memory only** (runbook container-memory.md): page cache, which the
+  kernel reclaims, had kept it firing after the pressure was gone. The hog now holds 62 MB, measured at 59.3 MiB
+  anonymous, 93 % of its 64 MiB.
+- **banking's database comes back on a new address** when the drill restarts it. The JVMs cached the failed lookup
+  for 10 s and Hikari stayed empty; they now cache a failure for 1 s, and the drill waits until banking serves
+  approvals again.
+
+The run before Phase 7's changes, kept for comparison:
 
 Run [44938342018](https://github.com/tsegale/cross-border-logistics-system/actions/runs/44938342018), 2026-11-21,
 GitHub-hosted runner (AMD EPYC 7763, 4 vCPUs, 15,983 MiB), 19:03:18 to 19:48:53 UTC, **passed: every one of the 20
