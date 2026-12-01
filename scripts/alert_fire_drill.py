@@ -289,6 +289,19 @@ def phase1_emails(watch: Watch, account: str, run: str) -> None:
     # EmailsFailing resolves once no email was refused for good in the last hour: the drill waits for that at the end.
 
 
+def serving_again(seconds: int = 120) -> None:
+    """Waits until banking answers through the gateway, as an operator would after its database is back."""
+    deadline = time.monotonic() + seconds
+    while True:
+        try:
+            harness.call("operator", "GET", "/api/v1/approvals")
+            return
+        except Exception:  # noqa: BLE001 not yet; the last one is raised
+            if time.monotonic() > deadline:
+                raise
+            time.sleep(2)
+
+
 def phase2_money(watch: Watch, account: str, run: str, second: str) -> None:
     log("phase 2: transfers, a parked command, an approval about to expire, Kafka stopped")
     compose("stop", "banking-db")
@@ -303,6 +316,7 @@ def phase2_money(watch: Watch, account: str, run: str, second: str) -> None:
     log(f"payment command {command} of {tracking} parked, as if out of attempts")
     compose("start", "banking-db")
     compose("up", "-d", "--wait", "banking-db")
+    serving_again()
     approval = harness.call("operator", "POST", "/api/v1/approvals", {
         "kind": "DEPOSIT", "account": account, "amount": 10.00, "currency": "EUR", "reference": f"DRILL-{run}"},
         headers={"Idempotency-Key": f"drill-approval-{run}"}, expect=201)["id"]

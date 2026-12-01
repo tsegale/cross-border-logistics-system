@@ -360,10 +360,12 @@ services:
       OTLP_ENDPOINT: ${OTLP_ENDPOINT:-https://otel-collector:4318}
       SERVICE_VERSION: ${SERVICE_VERSION:-dev}
       DEPLOYMENT_ENVIRONMENT: ${DEPLOYMENT_ENVIRONMENT:-local}
-      # Heap 45% of the 512m limit; the rest is metaspace, code cache, thread stacks and buffers (ADR 0029).
+      # Heap 35% of the 640m limit; the rest is metaspace, code cache, thread stacks and buffers (ADR 0029).
+      # DNS answers kept 5 s, a failed lookup 1 s: a container back on a new address is found again at once.
       JAVA_OPTS: >-
         -XX:MaxRAMPercentage=35 -XX:InitialRAMPercentage=20 -XX:MaxMetaspaceSize=192m -Xss512k
         -XX:+ExitOnOutOfMemoryError ${JAVA_GC:--XX:+UseSerialGC}
+        -Dsun.net.inetaddr.ttl=5 -Dsun.net.inetaddr.negative.ttl=1
       BANKING_DB_URL: jdbc:postgresql://banking-db:5432/banking?sslmode=verify-full&sslrootcert=/tls/ca.pem
       BANKING_DB_USER: ${BANKING_DB_USER:?set in .env}
       # The password is the secret file banking_db_password, read through Spring's config tree.
@@ -439,10 +441,12 @@ services:
       OTLP_ENDPOINT: ${OTLP_ENDPOINT:-https://otel-collector:4318}
       SERVICE_VERSION: ${SERVICE_VERSION:-dev}
       DEPLOYMENT_ENVIRONMENT: ${DEPLOYMENT_ENVIRONMENT:-local}
-      # Heap 45% of the 576m limit; the rest is metaspace, code cache, thread stacks and buffers (ADR 0029).
+      # Heap 35% of the 704m limit; the rest is metaspace, code cache, thread stacks and buffers (ADR 0029).
+      # DNS answers kept 5 s, a failed lookup 1 s: a container back on a new address is found again at once.
       JAVA_OPTS: >-
         -XX:MaxRAMPercentage=35 -XX:InitialRAMPercentage=20 -XX:MaxMetaspaceSize=192m -Xss512k
         -XX:+ExitOnOutOfMemoryError ${JAVA_GC:--XX:+UseSerialGC}
+        -Dsun.net.inetaddr.ttl=5 -Dsun.net.inetaddr.negative.ttl=1
       LOGISTICS_DB_URL: jdbc:postgresql://logistics-db:5432/logistics?sslmode=verify-full&sslrootcert=/tls/ca.pem
       LOGISTICS_DB_USER: ${LOGISTICS_DB_USER:?set in .env}
       # Its database password and its client secret for Keycloak are secret files (ADR 0019).
@@ -541,10 +545,12 @@ services:
       OTLP_ENDPOINT: ${OTLP_ENDPOINT:-https://otel-collector:4318}
       SERVICE_VERSION: ${SERVICE_VERSION:-dev}
       DEPLOYMENT_ENVIRONMENT: ${DEPLOYMENT_ENVIRONMENT:-local}
-      # Heap 45% of the 320m limit; the rest is metaspace, code cache, thread stacks and buffers (ADR 0029).
+      # Heap 35% of the 512m limit; the rest is metaspace, code cache, thread stacks and buffers (ADR 0029).
+      # DNS answers kept 5 s, a failed lookup 1 s: a container back on a new address is found again at once.
       JAVA_OPTS: >-
         -XX:MaxRAMPercentage=35 -XX:InitialRAMPercentage=20 -XX:MaxMetaspaceSize=192m -Xss512k
         -XX:MaxDirectMemorySize=48m -XX:+ExitOnOutOfMemoryError ${JAVA_GC:--XX:+UseSerialGC}
+        -Dsun.net.inetaddr.ttl=5 -Dsun.net.inetaddr.negative.ttl=1
       BANKING_SERVICE_URI: https://banking-service:8081
       LOGISTICS_SERVICE_URI: https://logistics-service:8082
       NOTIFICATION_SERVICE_URI: https://notification-service:8083
@@ -782,10 +788,12 @@ services:
       OTLP_ENDPOINT: ${OTLP_ENDPOINT:-https://otel-collector:4318}
       SERVICE_VERSION: ${SERVICE_VERSION:-dev}
       DEPLOYMENT_ENVIRONMENT: ${DEPLOYMENT_ENVIRONMENT:-local}
-      # Heap 45% of the 384m limit; the rest is metaspace, code cache, thread stacks and buffers (ADR 0029).
+      # Heap 35% of the 448m limit; the rest is metaspace, code cache, thread stacks and buffers (ADR 0029).
+      # DNS answers kept 5 s, a failed lookup 1 s: a container back on a new address is found again at once.
       JAVA_OPTS: >-
         -XX:MaxRAMPercentage=35 -XX:InitialRAMPercentage=20 -XX:MaxMetaspaceSize=192m -Xss512k
         -XX:+ExitOnOutOfMemoryError ${JAVA_GC:--XX:+UseSerialGC}
+        -Dsun.net.inetaddr.ttl=5 -Dsun.net.inetaddr.negative.ttl=1
       NOTIFICATION_DB_URL: jdbc:postgresql://notification-db:5432/notification?sslmode=verify-full&sslrootcert=/tls/ca.pem
       NOTIFICATION_DB_USER: ${NOTIFICATION_DB_USER:?set in .env}
       KEYCLOAK_ISSUER_URI: ${KEYCLOAK_PUBLIC_URL:-https://127.0.0.1:8080}/realms/freightflow
