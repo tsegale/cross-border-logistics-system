@@ -31,7 +31,7 @@ BASES = {
     "chiselled": ROOT / "benchmarks/base-images/Dockerfile.chiselled",
 }
 # The JVM options compose gives banking (ADR 0029), for the bases without a shell to read JAVA_OPTS.
-JVM = ("-XX:MaxRAMPercentage=45 -XX:InitialRAMPercentage=20 -XX:MaxMetaspaceSize=192m -Xss512k "
+JVM = ("-XX:MaxRAMPercentage=35 -XX:InitialRAMPercentage=20 -XX:MaxMetaspaceSize=192m -Xss512k "
        "-XX:+ExitOnOutOfMemoryError -XX:+UseSerialGC")
 RUNS = 3
 

@@ -23,7 +23,8 @@ identical, and changes only the runtime base (`benchmarks/base-images/Dockerfile
   after a minute, and a call through the gateway (`GET /api/v1/approvals` as an operator).
 
 Resilience run 46523449308, job "Runtime bases compared", on a GitHub-hosted runner: AMD EPYC 9V74, 4 vCPUs,
-15,983 MiB.
+15,983 MiB; banking then had a 512m limit and a heap of 45 % of it (ADR 0029 has since changed both, for every
+base alike).
 
 | Base | Image | OS packages Trivy found | OS findings (with a fix) | Jar findings (with a fix) | Startup, median of 3 | Memory after 60 s | Served |
 | --- | ---: | ---: | --- | --- | ---: | ---: | --- |
