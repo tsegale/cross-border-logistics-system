@@ -45,4 +45,6 @@ cd banking-service; .\mvnw.cmd verify
 ```
 
 A service started from the IDE reaches its database on the published port (banking 5441, logistics 5442),
-so `docker compose up banking-db logistics-db` is enough when you want to run the services in IntelliJ.
+so `docker compose up banking-db logistics-db` is enough when you want to run the services in IntelliJ. A service
+never migrates its own schema (ADR 0048): run the same main class once with the program argument `migrate` and the
+owner's password (`BANKING_DB_PASSWORD`), or `docker compose up banking-migrate`.

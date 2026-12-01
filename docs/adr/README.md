@@ -52,3 +52,4 @@ Format: [Michael Nygard's template](https://cognitect.com/blog/2011/11/15/docume
 | [0045](0045-load-soak-and-chaos.md) | Load, soak and chaos: measured on hosted runners, each ending with the auditor | Accepted |
 | [0046](0046-point-in-time-recovery.md) | Point-in-time recovery | Accepted |
 | [0047](0047-runtime-base-images-compared.md) | Runtime base images compared: Alpine stays | Accepted |
+| [0048](0048-migrations-apart-from-the-services.md) | Migrations apart from the services, and an owner that is no superuser | Accepted |

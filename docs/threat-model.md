@@ -73,13 +73,13 @@ Residual: a container whose key leaks can call what its identity is allowed unti
 | Information disclosure | Database reachable from the host or the internet | No database port published by default; `--profile debug` only | CI `Default stack starts` checks 5441 and 5442 are closed |
 | Tampering | A bug or an attacker with SQL access rewrites history | Append-only triggers on postings, journal entries, extensions, checkpoints; actor triggers | `JournalIntegrationTest`, `HoldIntegrationTest.extensionHistoryIsAppendOnly`, `AuthorisationMatrixTest.aJournalEntryWithoutAnActorIsRefusedByTheDatabase` |
 | Tampering | A forged balance checkpoint | Reconciliation recomputes the latest checkpoint | `SystemBalanceCheckpointsIntegrationTest.aTamperedCheckpointIsADiscrepancy` |
-| Spoofing | Default database passwords | Generated passwords, `POSTGRES_PASSWORD_FILE` | `RequiredSecretsTest.theRealConfigurationHasNoDefaultSecret` |
+| Spoofing | Default database passwords | Generated passwords from secret files; the superuser has none anyone knows and no TCP login (ADR 0048) | `RequiredSecretsTest.theRealConfigurationHasNoDefaultSecret` |
 
-| Elevation of privilege | A bug or an injection in a service changes the schema, or rewrites the ledger past its triggers | The service connects as `<service>_app`, rows only; Flyway as the owner; append-only tables without `UPDATE` or `DELETE` for the runtime role; reference data `SELECT` only (ADR 0041) | `DatabaseRolesIntegrationTest` (each service); tests run as the runtime role |
+| Elevation of privilege | A bug or an injection in a service changes the schema, or rewrites the ledger past its triggers | The service connects as `<service>_app`, rows only; Flyway as the owner, in a migrate container the service never shares, and the owner no superuser (ADR 0048); append-only tables without `UPDATE` or `DELETE` for the runtime role; reference data `SELECT` only (ADR 0041) | `DatabaseRolesIntegrationTest` (each service); tests run as the runtime role; `OwnerRoleConversionIntegrationTest`; `check_hardening.py` (no service holds an owner's password) |
 | Information disclosure | A connection to a database read or changed on the way | TLS required (`hostssl` only), certificates from the internal CA verified by name (`verify-full`) (ADR 0039, 0040) | `tls_probe.py` (plaintext refused by `pg_hba`) in CI |
 
-Residual: Flyway runs inside each service, so the service's container holds the owner's password at start. Phase 8
-moves migrations to a job of their own, so the running service never has it (ADR 0041).
+Residual: Keycloak migrates its own schema, so it keeps its database owner's password (no longer a superuser's).
+The migrate containers hold the owners' passwords for the seconds they run (ADR 0048).
 
 ## 5. Keycloak
 

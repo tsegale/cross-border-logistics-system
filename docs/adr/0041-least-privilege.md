@@ -78,6 +78,7 @@ endpoints via the frontend URL": that is "the reverse proxy level".
   through `env_file`, so the collector could read them. Keycloak cannot read those values from files; a deployment
   injects them from its secret store (Phase 8).
 - The service still holds the owner's password, for Flyway at its start. Running migrations as a separate job, so the
-  running service never sees it, belongs with the deployment (Phase 8).
+  running service never sees it, belongs with the deployment (Phase 8). Done in ADR 0048, which also found the owner
+  was the image's superuser and made it a role without the attribute.
 - A secret per role: `generate_secrets.py` makes the three runtime passwords and the monitoring one; an existing
   `secrets/` gets them on its next run, and the next start sets them.

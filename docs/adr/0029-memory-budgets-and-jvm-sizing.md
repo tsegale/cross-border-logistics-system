@@ -30,6 +30,7 @@ and the benchmarks, with headroom; **every JVM sizes its heap from its own limit
 | mailpit | 48m | 18 | 10 | 19 | |
 | redis | 32m | 8 | 4 | 8 | |
 | partner-simulator | 48m | | | | Python, stdlib only; 14.7 MiB after the laptop's cold start and smoke test (ADR 0034) |
+| banking-, logistics-, notification-migrate | 256m | | | | One-shot (ADR 0048), exits before its service starts. Heap 50 %, Serial GC, C1 only. `memory.peak` 177 MiB (page cache of the jar included) migrating banking on the laptop (Docker Desktop, 8 CPUs, 3.7 GiB VM) |
 | kafka-init | 256m | 137 | (exits first) | 84 | `KAFKA_HEAP_OPTS=-Xmx128m` |
 | ca | 96m | | | | step-ca (ADR 0039). 64m until the Kafka TLS commit: `memory.peak` 67.2 MiB on the laptop, the 54 MB binary's pages counted against the limit |
 | cert-agent | 48m | | | | step CLI and sh (ADR 0039). 32m until the Kafka TLS commit: `memory.peak` 35.2 MiB renewing all 14 certificates on the laptop; at 32m the 44 MB `step` binary was paged out between calls and each certificate took 48 s |
