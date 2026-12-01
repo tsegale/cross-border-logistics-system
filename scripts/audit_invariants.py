@@ -62,6 +62,13 @@ def kafka(command: str) -> str:
     return result.stdout
 
 
+def offsets(topic: str, time_spec: int) -> int:
+    """The sum over the topic's partitions of the latest (-1) or earliest (-2) offset."""
+    out = kafka(f"/opt/kafka/bin/kafka-get-offsets.sh --bootstrap-server kafka:29092 --command-config {ADMIN_CLIENT} "
+                f"--topic {topic} --time {time_spec}")
+    return sum(int(line.rsplit(":", 1)[1]) for line in out.split() if line.count(":") >= 2)
+
+
 def topics_in_order() -> tuple[dict[str, list[str]], dict[str, int]]:
     """Per topic, what breaks the order rule, and how many redeliveries there were."""
     names = [name for name in kafka(f"/opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:29092 "
@@ -69,9 +76,12 @@ def topics_in_order() -> tuple[dict[str, list[str]], dict[str, int]]:
     broken: dict[str, list[str]] = {}
     redelivered: dict[str, int] = {}
     for topic in sorted(names):
+        # Up to the offsets at the start of the audit: a stack still publishing never leaves a topic idle, so
+        # reading until it is idle may never end.
+        held = offsets(topic, -1) - offsets(topic, -2)
         lines = kafka(f"/opt/kafka/bin/kafka-console-consumer.sh --bootstrap-server kafka:29092 "
                       f"--consumer.config {ADMIN_CLIENT} --topic {topic} --from-beginning --timeout-ms 15000 "
-                      f"2> /dev/null || true").splitlines()
+                      f"--max-messages {held} 2> /dev/null || true").splitlines() if held else []
         seen: dict[str, dict[int, str]] = {}
         last: dict[str, int] = {}
         problems: list[str] = []
