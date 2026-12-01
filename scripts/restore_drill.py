@@ -62,6 +62,19 @@ def pgbackrest(*args: str) -> str:
                    "--stanza=banking", *args)
 
 
+def backup_on_current_timeline(started: float, timeout: float = 300) -> float | None:
+    """Seconds from the restore's start until banking's latest backup is on its current timeline (start.sh takes one
+    when a restore promotes a new timeline, ADR 0046); None if it is not there in time."""
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        timeline = int(sql("banking", "SELECT timeline_id FROM pg_control_checkpoint()"))
+        backups = json.loads(pgbackrest("info", "--output=json"))[0].get("backup", [])
+        if backups and int(backups[-1]["archive"]["start"][:8], 16) == timeline:
+            return round(time.monotonic() - started, 1)
+        time.sleep(5)
+    return None
+
+
 def book_one(account: str, run: str, index: int) -> str:
     """One booking, waiting out the gateway's booking budget (burst 10) as a client should: the drill measures the
     restore, not the rate limiter."""
@@ -167,6 +180,10 @@ def main() -> None:
         **settled_once()}
     log(f"restore 1: RTO {rto} s; holds {holds_after} of {holds_at_target} at T; "
         f"{first.get('reauthorised')} reauthorised, then {again.get('reauthorised')} on a second run")
+    # Before the crash: without a backup on the new timeline, restore 2 would replay the one restore 1 left.
+    result["point_in_time"]["backup_on_new_timeline_seconds"] = backup_on_current_timeline(started)
+    log(f"restore 1: backup on the new timeline {result['point_in_time']['backup_on_new_timeline_seconds']} s "
+        f"after the restore began")
 
     log("restore 2: banking crashes; restored to the latest archived WAL")
     book(account, run, 300)
@@ -207,6 +224,7 @@ def main() -> None:
              and result[part]["reauthorisations_pending"] == 0 for part in ("point_in_time", "latest"))
     ok = ok and result["point_in_time"]["holds_after_restore"] == holds_at_target
     ok = ok and result["point_in_time"]["after_restore_again"].get("reauthorised") == 0
+    ok = ok and result["point_in_time"]["backup_on_new_timeline_seconds"] is not None
     log("drill passed" if ok else "drill FAILED")
     sys.exit(0 if ok else 1)
 
