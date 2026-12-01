@@ -75,6 +75,9 @@ runner, never only described.
   - **Knee:** 128 bookings a second accepted within the 500 ms SLO and paid as fast as they arrive, on a 4-vCPU
     runner; past it every booking is still accepted and the backlog is paid off at about 220 a second
     ([knee.md](docs/benchmarks/knee.md)).
+  - **Restore:** banking serves again 20 to 31 s after a restore, to a point in time or after a crash; a crash
+    loses at most the commits since the last archived segment (10 holds, 4.5 s), and nothing is paid or held twice
+    ([restore.md](docs/benchmarks/restore.md)).
   - **Soak:** 2 hours at 5 bookings a second, 36,000 bookings, none failed, p95 between 18.8 and 22.7 ms after the
     first ten minutes ([soak.md](docs/benchmarks/soak.md)).
   - **Alerts:** a fire drill triggered all 29 alerts on a hosted runner and every symptom alert resolved
