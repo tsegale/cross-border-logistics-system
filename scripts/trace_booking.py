@@ -46,8 +46,8 @@ METRICS = [
     "freightflow_outbox_lag_seconds_bucket", "freightflow_dead_letters", "freightflow_emails",
     "freightflow_emails_sent_total", "freightflow_emails_end_to_end_seconds_bucket", "kafka_consumer_group_lag",
     "postgresql_backends", "redis_memory_used_bytes", "container_memory_usage_total_bytes",
-    "container_memory_usage_limit_bytes", "http_server_requests_seconds_bucket", "jvm_memory_used_bytes",
-    "hikaricp_connections_active",
+    "container_memory_anon_bytes", "container_memory_usage_limit_bytes", "http_server_requests_seconds_bucket",
+    "jvm_memory_used_bytes", "hikaricp_connections_active",
 ]
 EMAIL = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
 TOKEN = re.compile(r"(?i)bearer\s+[A-Za-z0-9._~+/-]{8,}")

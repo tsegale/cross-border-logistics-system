@@ -34,14 +34,14 @@
       "id": 2,
       "type": "timeseries",
       "title": "Memory against limit",
-      "description": "Each container's memory as a share of its limit (ADR 0029).",
+      "description": "Each container's anonymous memory, which no page cache can give back, as a share of its limit: what ContainerMemoryNearLimit watches (ADR 0029).",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
       },
       "gridPos": {
         "h": 8,
-        "w": 24,
+        "w": 12,
         "x": 0,
         "y": 1
       },
@@ -98,6 +98,72 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
+          "expr": "max by (container_name) (container_memory_anon_bytes / container_memory_usage_limit_bytes)",
+          "legendFormat": "{{container_name}}",
+          "exemplar": false
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "type": "timeseries",
+      "title": "Memory with page cache",
+      "description": "Docker's usage (`docker stats`): with the active page cache, which the kernel drops before it kills; a database sits near its limit here.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 1
+      },
+      "links": [
+        {
+          "title": "Traces in Tempo",
+          "targetBlank": true,
+          "url": "/explore?schemaVersion=1&panes={\"t\":{\"datasource\":\"tempo\",\"queries\":[{\"refId\":\"A\",\"datasource\":{\"type\":\"tempo\",\"uid\":\"tempo\"},\"queryType\":\"traceql\",\"query\":\"{}\"}],\"range\":{\"from\":\"${__from}\",\"to\":\"${__to}\"}}}"
+        },
+        {
+          "title": "Logs in Loki",
+          "targetBlank": true,
+          "url": "/explore?schemaVersion=1&panes={\"l\":{\"datasource\":\"loki\",\"queries\":[{\"refId\":\"A\",\"datasource\":{\"type\":\"loki\",\"uid\":\"loki\"},\"expr\":\"{service_name=~\\\".+\\\"}\"}],\"range\":{\"from\":\"${__from}\",\"to\":\"${__to}\"}}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": null
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
           "expr": "max by (container_name) (container_memory_usage_total_bytes / container_memory_usage_limit_bytes)",
           "legendFormat": "{{container_name}}",
           "exemplar": false
@@ -108,7 +174,7 @@
       "type": "row",
       "title": "JVM",
       "collapsed": false,
-      "id": 3,
+      "id": 4,
       "gridPos": {
         "h": 1,
         "w": 24,
@@ -118,7 +184,7 @@
       "panels": []
     },
     {
-      "id": 4,
+      "id": 5,
       "type": "timeseries",
       "title": "Heap used",
       "description": "By service.",
@@ -184,7 +250,7 @@
       ]
     },
     {
-      "id": 5,
+      "id": 6,
       "type": "timeseries",
       "title": "Non-heap used",
       "description": "Metaspace, code cache, compressed class space.",
@@ -250,7 +316,7 @@
       ]
     },
     {
-      "id": 6,
+      "id": 7,
       "type": "timeseries",
       "title": "GC pause time share",
       "description": "Seconds paused per second.",
@@ -316,7 +382,7 @@
       ]
     },
     {
-      "id": 7,
+      "id": 8,
       "type": "timeseries",
       "title": "Live threads",
       "description": "By service.",
@@ -385,7 +451,7 @@
       "type": "row",
       "title": "Pools and stores",
       "collapsed": false,
-      "id": 8,
+      "id": 9,
       "gridPos": {
         "h": 1,
         "w": 24,
@@ -395,7 +461,7 @@
       "panels": []
     },
     {
-      "id": 9,
+      "id": 10,
       "type": "timeseries",
       "title": "Hikari connections in use",
       "description": "Active against the pool's maximum.",
@@ -471,7 +537,7 @@
       ]
     },
     {
-      "id": 10,
+      "id": 11,
       "type": "timeseries",
       "title": "Hikari wait p95",
       "description": "Time to get a connection.",
@@ -547,7 +613,7 @@
       ]
     },
     {
-      "id": 11,
+      "id": 12,
       "type": "timeseries",
       "title": "Postgres backends",
       "description": "Connections per database (the collector's postgresql receiver).",
@@ -613,7 +679,7 @@
       ]
     },
     {
-      "id": 12,
+      "id": 13,
       "type": "timeseries",
       "title": "Postgres database size",
       "description": "Bytes per database.",
@@ -679,7 +745,7 @@
       ]
     },
     {
-      "id": 13,
+      "id": 14,
       "type": "timeseries",
       "title": "Redis memory and clients",
       "description": "The gateway's rate-limit buckets (ADR 0017).",
@@ -755,7 +821,7 @@
       ]
     },
     {
-      "id": 14,
+      "id": 15,
       "type": "timeseries",
       "title": "Keycloak logins and token requests",
       "description": "From Keycloak's own metrics.",

@@ -261,9 +261,14 @@ def runtime() -> Board:
     b = Board("runtime", "Runtime", "JVMs, connection pools, Postgres, Redis, Keycloak and each container's memory "
               "against its limit (ADR 0029).", ["runtime"])
     b.row("Containers")
-    b.panel("Memory against limit", "Each container's memory as a share of its limit (ADR 0029).",
+    b.panel("Memory against limit", "Each container's anonymous memory, which no page cache can give back, as a "
+            "share of its limit: what ContainerMemoryNearLimit watches (ADR 0029).",
+            [("max by (container_name) (container_memory_anon_bytes / container_memory_usage_limit_bytes)",
+              "{{container_name}}")], "percentunit", width=12, thresholds=[(0.8, "orange"), (0.9, "red")])
+    b.panel("Memory with page cache", "Docker's usage (`docker stats`): with the active page cache, which the kernel "
+            "drops before it kills; a database sits near its limit here.",
             [("max by (container_name) (container_memory_usage_total_bytes / container_memory_usage_limit_bytes)",
-              "{{container_name}}")], "percentunit", width=24, thresholds=[(0.8, "orange"), (0.9, "red")])
+              "{{container_name}}")], "percentunit", width=12)
     b.row("JVM")
     b.panel("Heap used", "By service.",
             [('sum by (service) (jvm_memory_used_bytes{area="heap"})', "{{service}}")], "bytes")

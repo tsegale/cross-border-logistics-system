@@ -161,8 +161,15 @@ tests:
         values: 0+90x10
       - series: spring_cloud_gateway_requests_seconds_count{routeId="logistics",outcome="SERVER_ERROR"}
         values: 0+10x10
-      - series: container_memory_usage_total_bytes{container_name="freightflow-keycloak-1"}
+      - series: container_memory_anon_bytes{container_name="freightflow-keycloak-1"}
         values: 620000000x15
+      # Page cache counts in usage, not here: a database at its limit with cache alone stays quiet.
+      - series: container_memory_usage_total_bytes{container_name="freightflow-notification-db-1"}
+        values: 134000000x15
+      - series: container_memory_anon_bytes{container_name="freightflow-notification-db-1"}
+        values: 20000000x15
+      - series: container_memory_usage_limit_bytes{container_name="freightflow-notification-db-1"}
+        values: 134217728x15
       - series: container_memory_usage_limit_bytes{container_name="freightflow-keycloak-1"}
         values: 671088640x15
     alert_rule_test:
@@ -193,8 +200,8 @@ tests:
         exp_alerts:
           - exp_labels: {severity: ticket, container_name: freightflow-keycloak-1}
             exp_annotations:
-              summary: "freightflow-keycloak-1 uses 92.39% of its memory limit"
-              description: "The limits are sized from measured peaks (ADR 0029); this one is close to being OOM-killed."
+              summary: "freightflow-keycloak-1 holds 92.39% of its memory limit in anonymous memory"
+              description: "Memory no page cache can give back; the limits are sized from measured peaks (ADR 0029). Next is an OOM kill."
               runbook_url: https://github.com/tsegale/cross-border-logistics-system/blob/main/docs/runbooks/container-memory.md
 
   - name: a certificate with under 6 hours left pages after 10 minutes, a renewed one does not

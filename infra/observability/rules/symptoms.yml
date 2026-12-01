@@ -202,11 +202,11 @@ groups:
           description: "The certificate agent has not renewed it for two hours; at expiry its TLS connections fail."
           runbook_url: https://github.com/tsegale/cross-border-logistics-system/blob/main/docs/runbooks/certificate-not-renewed.md
       - alert: ContainerMemoryNearLimit
-        expr: max by (container_name) (container_memory_usage_total_bytes / container_memory_usage_limit_bytes) > 0.9
+        expr: max by (container_name) (container_memory_anon_bytes / container_memory_usage_limit_bytes) > 0.9
         for: 10m
         labels:
           severity: ticket
         annotations:
-          summary: "{{ $labels.container_name }} uses {{ $value | humanizePercentage }} of its memory limit"
-          description: "The limits are sized from measured peaks (ADR 0029); this one is close to being OOM-killed."
+          summary: "{{ $labels.container_name }} holds {{ $value | humanizePercentage }} of its memory limit in anonymous memory"
+          description: "Memory no page cache can give back; the limits are sized from measured peaks (ADR 0029). Next is an OOM kill."
           runbook_url: https://github.com/tsegale/cross-border-logistics-system/blob/main/docs/runbooks/container-memory.md

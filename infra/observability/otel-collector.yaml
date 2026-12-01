@@ -114,6 +114,11 @@ receivers:
     endpoint: tcp://docker-api:2375
     collection_interval: 15s
     timeout: 10s
+    metrics:
+      # What the kernel cannot drop to stay under a limit (cgroup v2). Usage counts the active page cache too: a
+      # JVM's jar and a database's files kept containers at 89 to 100 % of their limits in a 2 h soak, reclaimable.
+      container.memory.anon:
+        enabled: true
 
 processors:
   # First in every pipeline: refuse data before the collector runs out of memory (its container has 192 MiB).
