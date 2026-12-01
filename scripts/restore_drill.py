@@ -21,6 +21,7 @@ import json
 import subprocess
 import sys
 import time
+import urllib.error
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -55,8 +56,21 @@ def pgbackrest(*args: str) -> str:
                    "--stanza=banking", *args)
 
 
+def book_one(account: str, run: str, index: int) -> str:
+    """One booking, waiting out the gateway's booking budget (burst 10) as a client should: the drill measures the
+    restore, not the rate limiter."""
+    for _ in range(30):
+        try:
+            return harness.book(account, f"restore-{run}", index)[0]
+        except urllib.error.HTTPError as refused:
+            if refused.code != 429:
+                raise
+            time.sleep(float(refused.headers.get("Retry-After") or 1))
+    raise RuntimeError(f"booking {index} still refused with 429 after 30 tries")
+
+
 def book(account: str, run: str, offset: int) -> list[str]:
-    trackings = [harness.book(account, f"restore-{run}", offset + i)[0] for i in range(BATCH)]
+    trackings = [book_one(account, run, offset + i) for i in range(BATCH)]
     deadline = time.monotonic() + 180
     while time.monotonic() < deadline:
         statuses = [harness.call("customer-hanseatic-imports", "GET", f"/api/v1/shipments/track/{t}")["status"]
