@@ -164,6 +164,8 @@ services:
       interval: 5s
       timeout: 5s
       retries: 12
+      # Healthy only once its timeline has a backup (start.sh, ADR 0046): a new volume's first full backup counts.
+      start_period: 180s
 
   logistics-db:
     <<: *hardened
@@ -214,6 +216,8 @@ services:
       interval: 5s
       timeout: 5s
       retries: 12
+      # Healthy only once its timeline has a backup (start.sh, ADR 0046): a new volume's first full backup counts.
+      start_period: 180s
 
   notification-db:
     <<: *hardened
@@ -263,6 +267,8 @@ services:
       interval: 5s
       timeout: 5s
       retries: 12
+      # Healthy only once its timeline has a backup (start.sh, ADR 0046): a new volume's first full backup counts.
+      start_period: 180s
 
   # ---------------- Identity (ADR 0016) ----------------
   # python scripts/generate_secrets.py first. The realm is code, imported on the first start only: an existing realm
@@ -315,6 +321,8 @@ services:
       interval: 5s
       timeout: 5s
       retries: 12
+      # Healthy only once its timeline has a backup (start.sh, ADR 0046): a new volume's first full backup counts.
+      start_period: 180s
 
   keycloak:
     <<: *hardened
