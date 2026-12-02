@@ -75,7 +75,10 @@ public final class TestIssuer {
      */
     private static GenericContainer<?> redis() {
         TestCertificates.Identity redis = TestCertificates.issue("redis");
-        return new GenericContainer<>(DockerImageName.parse(composeImage("redis")))
+        // -Dfreightflow.test.redis-image=<image> runs the same tests on another server: CI runs the rate limiter's on
+        // the Valkey that ElastiCache runs in the cloud (ADR 0055).
+        String image = System.getProperty("freightflow.test.redis-image", composeImage("redis"));
+        return new GenericContainer<>(DockerImageName.parse(image).asCompatibleSubstituteFor("redis"))
                 .withCopyFileToContainer(MountableFile.forHostPath(Path.of("..", "infra", "redis").toAbsolutePath()
                         .normalize()), "/etc/freightflow/redis")
                 .withCopyToContainer(Transferable.of(redis.certificatePem(), 0644), "/tls/cert.pem")
