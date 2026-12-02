@@ -43,3 +43,12 @@ __pycache__/
 
 # Written by scripts/verify_images.py in CI.
 compose.images.yml
+
+# OpenTofu: providers, local state and plans (the bootstrap root keeps its state locally, never in git)
+.terraform/
+*.tfstate
+*.tfstate.backup
+*.tfplan
+# Each environment's own values (budget emails, admin roles) and backend settings (the bucket names the account).
+terraform.tfvars
+backend.hcl
