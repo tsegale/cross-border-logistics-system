@@ -1,13 +1,17 @@
 package com.freightflow.gateway.ratelimit;
 
+import com.freightflow.gateway.support.RateLimitBuckets;
 import com.freightflow.gateway.support.TestIssuer;
 import com.github.tomakehurst.wiremock.WireMockServer;
 import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.http.HttpHeaders;
+import org.springframework.data.redis.core.ReactiveStringRedisTemplate;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
@@ -53,6 +57,15 @@ class RateLimitTest {
 
     @LocalServerPort
     private int port;
+
+    @Autowired
+    private ReactiveStringRedisTemplate redis;
+
+    /** The buckets this class empties would still be empty for the next class (RateLimitBuckets). */
+    @AfterEach
+    void forgetTheBuckets() {
+        RateLimitBuckets.forgetAll(redis);
+    }
 
     private WebTestClient.ResponseSpec transfer(String token) {
         return TestIssuer.gateway(port).responseTimeout(Duration.ofSeconds(10))
