@@ -1,0 +1,17 @@
+# Infracost (section 1, money rule): the monthly estimate of staging as designed, and of a scaled-down staging.
+#   infracost breakdown --config-file infra/aws/infracost.yml
+# Workload nodes (Karpenter's) and the ALB are not in OpenTofu, so docs/benchmarks/cloud-cost.md adds them from the
+# AWS Price List API.
+version: 0.1
+projects:
+  - path: infra/aws/environments/staging
+    name: staging (full)
+    usage_file: infra/aws/infracost-usage.yml
+    terraform_var_files:
+      - infracost.tfvars
+  - path: infra/aws/environments/staging
+    name: staging (scaled down)
+    usage_file: infra/aws/infracost-usage.yml
+    terraform_var_files:
+      - infracost.tfvars
+      - scaled-down.tfvars

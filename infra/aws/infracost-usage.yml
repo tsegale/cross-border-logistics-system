@@ -1,0 +1,32 @@
+# Usage assumptions for staging's estimate (infra/aws/infracost.yml): a demo environment driven by the smoke test,
+# the k6 runs and the chaos experiments, not by customers. Replaced by Cost Explorer's measured month
+# (docs/benchmarks/cloud-cost.md).
+version: 0.1
+resource_type_default_usage:
+  aws_cloudwatch_log_group:
+    storage_gb: 5
+    monthly_data_ingested_gb: 5
+    monthly_data_scanned_gb: 1
+  aws_secretsmanager_secret:
+    monthly_requests: 50000
+  aws_sqs_queue:
+    monthly_requests: 100000
+    request_size_kb: 64
+resource_usage:
+  # Image pulls not served by the S3 endpoint, AWS API calls, the partner simulator's traffic stays inside.
+  module.network.aws_nat_gateway.this:
+    monthly_data_processed_gb: 30
+  # The control plane's audit log is the largest ingest.
+  module.eks.aws_cloudwatch_log_group.cluster:
+    storage_gb: 20
+    monthly_data_ingested_gb: 20
+    monthly_data_scanned_gb: 2
+  module.edge.aws_wafv2_web_acl.this:
+    rule_group_rules: 0
+    managed_rule_group_rules: 3
+    monthly_requests: 2000000
+  module.rds.aws_db_instance.this[*]:
+    additional_backup_storage_gb: 0
+    monthly_standard_io_requests: 5000000
+  module.valkey.aws_elasticache_replication_group.this:
+    snapshot_storage_size_gb: 1
