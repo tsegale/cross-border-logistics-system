@@ -30,8 +30,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  * A retried event stays in its trace (ADR 0030). The hold's release arrives before notification has seen the
  * shipment, so its first attempt fails and it goes to the first retry topic. The shipment's booking arrives
  * meanwhile, the retry succeeds, and the release email is sent in the trace the hold event carried, not in a new one
- * that starts at the retry topic. Retries are 2 s apart here (the other tests use 200 ms), so the booking always lands
- * between the first attempt and the first retry.
+ * that starts at the retry topic. The booking is published once the first attempt has failed, and retries are 2 s
+ * apart here (the other tests use 200 ms), so it is normally there for the first retry; if not, a later one finds it.
  */
 @TestPropertySource(properties = {"freightflow.events.consumer.retry-delay=2000",
         "freightflow.events.consumer.retry-multiplier=2", "freightflow.events.consumer.retry-max-delay=8000"})
@@ -56,9 +56,10 @@ class RetryTraceIntegrationTest extends IntegrationTest {
             h.put("organizationId", organization.toString());
             h.put("reference", "SHIPMENT " + shipment);
         }), Map.of("traceparent", "00-" + traceId + "-a3ce929d0e0e4736-01"));
-        // The first attempt, within a second, fails: the shipment is not known yet. The booking arrives before the
-        // first retry, 2 s after it.
-        Thread.sleep(800);
+        // The first attempt fails: the shipment is not known yet. Waiting for that attempt, not for a fixed time: a
+        // slow consumer could otherwise see the booking first, handle the hold at once and never use a retry topic.
+        assertThat(TestSpans.trace(traceId, found -> found.stream().anyMatch(span -> span.getKind() == SpanKind.CONSUMER)))
+                .as("the hold event's first attempt").anyMatch(span -> span.getKind() == SpanKind.CONSUMER);
         Events.publish("logistics", EventTopics.SHIPMENT, shipment.toString(), Events.event("shipment.booked", event -> {
             event.put("aggregateId", shipment.toString());
             payload(event).put("shipmentId", shipment.toString());
