@@ -54,3 +54,11 @@ Format: [Michael Nygard's template](https://cognitect.com/blog/2011/11/15/docume
 | [0047](0047-runtime-base-images-compared.md) | Runtime base images compared: Alpine stays | Accepted |
 | [0048](0048-migrations-apart-from-the-services.md) | Migrations apart from the services, and an owner that is no superuser | Accepted |
 | [0049](0049-a-bounded-connection-pool-at-the-edge.md) | A bounded connection pool at the edge | Accepted |
+| [0050](0050-opentofu-for-infrastructure-as-code.md) | OpenTofu for infrastructure as code | Accepted |
+| [0051](0051-rds-an-instance-per-database.md) | RDS PostgreSQL: a Multi-AZ instance per database | Accepted |
+| [0052](0052-network-three-zones-and-a-regional-nat-gateway.md) | Network: three zones, and a regional NAT gateway | Accepted |
+| [0053](0053-eks-karpenter-on-graviton.md) | EKS 1.37, Karpenter, Graviton nodes and Pod Identity | Accepted |
+| [0054](0054-kafka-on-eks-with-strimzi.md) | Kafka on EKS with Strimzi, not Amazon MSK | Accepted |
+| [0055](0055-the-rate-limiter-on-elasticache-for-valkey.md) | The rate limiter on ElastiCache for Valkey | Accepted |
+| [0056](0056-backups-in-locked-vaults.md) | Backups in locked vaults, in a second region | Accepted |
+| [0057](0057-the-edge-alb-waf-and-client-addresses.md) | The edge: a delegated zone, an ALB with WAF, and the client's address | Accepted |

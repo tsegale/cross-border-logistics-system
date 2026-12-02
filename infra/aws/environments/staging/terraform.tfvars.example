@@ -1,0 +1,8 @@
+# Copy to terraform.tfvars (gitignored) and fill in. CI sets the same values as TF_VAR_* from GitHub variables.
+owner              = "freightflow-platform"
+monthly_budget_usd = 400
+budget_emails      = ["you@example.com"]
+cluster_admin_arns = [
+  "arn:aws:iam::111122223333:role/freightflow-ci-apply",
+  "arn:aws:iam::111122223333:role/aws-reserved/sso.amazonaws.com/eu-central-1/AWSReservedSSO_AdministratorAccess_0123456789abcdef",
+]
