@@ -131,6 +131,9 @@ services:
     # Docker's init as PID 1: a process a healthcheck or `docker exec` leaves behind is reaped by it, not by the
     # postmaster, which takes any child it did not start exiting with 2 or more for a crashed backend (ADR 0048).
     init: true
+    # A fast shutdown ends backends and writes a checkpoint; under load on the laptop it outlasted compose's 10 s and
+    # was killed, so the next start ran crash recovery.
+    stop_grace_period: 60s
     user: "70:70"
     environment:
       POSTGRES_DB: banking
@@ -178,6 +181,9 @@ services:
     # Docker's init as PID 1: a process a healthcheck or `docker exec` leaves behind is reaped by it, not by the
     # postmaster, which takes any child it did not start exiting with 2 or more for a crashed backend (ADR 0048).
     init: true
+    # A fast shutdown ends backends and writes a checkpoint; under load on the laptop it outlasted compose's 10 s and
+    # was killed, so the next start ran crash recovery.
+    stop_grace_period: 60s
     user: "70:70"
     environment:
       POSTGRES_DB: logistics
@@ -225,6 +231,9 @@ services:
     # Docker's init as PID 1: a process a healthcheck or `docker exec` leaves behind is reaped by it, not by the
     # postmaster, which takes any child it did not start exiting with 2 or more for a crashed backend (ADR 0048).
     init: true
+    # A fast shutdown ends backends and writes a checkpoint; under load on the laptop it outlasted compose's 10 s and
+    # was killed, so the next start ran crash recovery.
+    stop_grace_period: 60s
     user: "70:70"
     environment:
       POSTGRES_DB: notification
@@ -275,6 +284,9 @@ services:
     # Docker's init as PID 1: a process a healthcheck or `docker exec` leaves behind is reaped by it, not by the
     # postmaster, which takes any child it did not start exiting with 2 or more for a crashed backend (ADR 0048).
     init: true
+    # A fast shutdown ends backends and writes a checkpoint; under load on the laptop it outlasted compose's 10 s and
+    # was killed, so the next start ran crash recovery.
+    stop_grace_period: 60s
     user: "70:70"
     environment:
       POSTGRES_DB: keycloak
