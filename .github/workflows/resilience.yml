@@ -23,6 +23,14 @@ on:
         description: "chaos: all, or one of kill-banking, kill-kafka, partition-banking, slow-banking-db, keycloak-down, redis-down, clock-skew, certificate-expiry"
         default: "all"
         required: true
+      knee_runs:
+        description: "knee: 1, 2 or 3 runs, each on a runner of its own, at the same time"
+        default: "1"
+        required: true
+      profile_rate:
+        description: "knee: the offered rate at which banking and logistics are profiled with JFR (none: no profile)"
+        default: "192"
+        required: true
 
 concurrency:
   group: resilience
@@ -43,10 +51,15 @@ env:
 
 jobs:
   knee:
-    name: The knee
+    name: The knee (run ${{ matrix.run }})
     if: contains(inputs.suites, 'knee')
     runs-on: ubuntu-24.04
     timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        # 1..knee_runs: each run a runner of its own; runs are compared by the runner model each records.
+        run: ${{ fromJSON(inputs.knee_runs == '3' && '[1,2,3]' || inputs.knee_runs == '2' && '[1,2]' || '[1]') }}
     env:
       COMPOSE: docker compose -f docker-compose.yml -f benchmarks/compose.bench.yml
     steps:
@@ -69,6 +82,10 @@ jobs:
           $COMPOSE up -d --wait --wait-timeout 900 --build
       - name: Start sampling memory
         run: nohup python3 benchmarks/memory_peaks.py --stop-file "$RUNNER_TEMP/memory.stop" --json benchmarks/out/knee/memory-peaks.json > benchmarks/out/knee/memory-peaks.md 2> benchmarks/out/knee/memory-peaks.err &
+      # The JDK that profile_jvm.py runs jcmd and jfr from, pulled before the load rather than during it.
+      - name: Pull the profiler's JDK
+        if: inputs.profile_rate != 'none'
+        run: docker pull -q maven:3.10.2-eclipse-temurin-21@sha256:451c216d03f7cb0a0a26f61bb037fe24dcebaf6aa4e3168789911619ff9aaea0
       - name: Raise the offered rate until the stack stops keeping up
         run: |
           SSL_CERT_FILE="$(python3 scripts/internal_ca.py)"
@@ -81,8 +98,16 @@ jobs:
           k6 run -q $(tokens) -e RATE=4 -e DURATION=1m -e RUN_TAG="warmup-$GITHUB_RUN_ID" benchmarks/k6/booking_knee.js || true
           missed=0
           for rate in 8 16 32 64 96 128 192 256 384 512; do
+            # At the profile rate, JFR in the payment path's two services for the 2 minutes the rate runs.
+            profiler=""
+            if [ "$rate" = "${{ inputs.profile_rate }}" ]; then
+              python3 benchmarks/profile_jvm.py --out "benchmarks/out/knee/profile-$rate" --seconds 115 \
+                logistics-service banking-service > "benchmarks/out/knee/profile-$rate.log" 2>&1 &
+              profiler=$!
+            fi
             k6 run -q $(tokens) -e RATE=$rate -e DURATION=2m -e RUN_TAG="knee-$GITHUB_RUN_ID-$rate" \
               -e SUMMARY_FILE="benchmarks/out/knee/knee-$rate.json" benchmarks/k6/booking_knee.js || true
+            [ -z "$profiler" ] || wait "$profiler" || echo "the profile at $rate/s failed: see profile-$rate.log"
             # Payment must keep pace too, and each rate starts from an empty backlog.
             python3 benchmarks/drain.py --json "benchmarks/out/knee/drain-$rate.json" --timeout 600 \
               > "benchmarks/out/knee/drain-$rate.log" || true
@@ -114,7 +139,7 @@ jobs:
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: knee-${{ github.run_id }}
+          name: knee-${{ github.run_id }}-${{ matrix.run }}
           path: benchmarks/out/knee/
           retention-days: 90
       - if: failure()
