@@ -126,7 +126,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 300
     env:
-      COMPOSE: docker compose -f docker-compose.yml -f benchmarks/compose.bench.yml
+      COMPOSE: docker compose -f docker-compose.yml -f benchmarks/compose.bench.yml -f benchmarks/compose.soak.yml
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Record the runner
@@ -142,6 +142,11 @@ jobs:
           $COMPOSE up -d --wait --wait-timeout 900 --build
       - name: Start sampling memory
         run: nohup python3 benchmarks/memory_peaks.py --stop-file "$RUNNER_TEMP/memory.stop" --json benchmarks/out/soak/memory-peaks.json > benchmarks/out/soak/memory-peaks.md 2> benchmarks/out/soak/memory-peaks.err &
+      - name: Start sampling notification-service's live heap
+        run: |
+          docker pull -q maven:3.10.2-eclipse-temurin-21@sha256:451c216d03f7cb0a0a26f61bb037fe24dcebaf6aa4e3168789911619ff9aaea0
+          nohup python3 benchmarks/heap_live.py --service notification-service --out benchmarks/out/soak/heap \
+            --stop-file "$RUNNER_TEMP/heap.stop" --compose "$COMPOSE" > benchmarks/out/soak/heap-live.log 2>&1 &
       - name: Soak
         run: |
           set -o pipefail
@@ -150,9 +155,11 @@ jobs:
       - name: Memory peaks
         if: always()
         run: |
-          touch "$RUNNER_TEMP/memory.stop"
+          touch "$RUNNER_TEMP/memory.stop" "$RUNNER_TEMP/heap.stop"
           for _ in $(seq 60); do [ -s benchmarks/out/soak/memory-peaks.json ] && break; sleep 1; done
           cat benchmarks/out/soak/memory-peaks.md
+          for _ in $(seq 120); do [ -s benchmarks/out/soak/heap/gc.log ] && break; sleep 1; done
+          cat benchmarks/out/soak/heap-live.log
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
