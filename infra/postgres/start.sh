@@ -9,7 +9,9 @@
 #
 # With PGBACKREST_STANZA set, it also archives every WAL segment to the object store and takes base backups
 # (ADR 0046): a full one at start when the stanza has none, then one every BACKUP_INTERVAL_SECONDS.
-# archive_timeout bounds the data a lost volume can cost to that many seconds of commits (the RPO).
+# archive_timeout bounds the data a lost volume can cost to that many seconds of commits (the RPO). The stanza is
+# created before the server that archives starts, a new volume being initialised first without archiving (init.sh),
+# so archive-push succeeds from the first segment.
 #
 # Once the server takes writes, roles.sh sets up the superuser and the owner (ADR 0048); the healthcheck passes only
 # after it has, and the backups start only then.
@@ -91,17 +93,23 @@ backup_loop() {
 copy_certificates
 watch_certificates &
 rm -f "$ROLES_READY"
-roles_loop &
 
 # A new volume's superuser gets a password nobody keeps: it logs in only over the socket (pg_hba.conf, ADR 0048),
-# and the image refuses to initialise without one.
+# and the image refuses to initialise without one. The volume is initialised here, by a temporary server that does
+# not archive, before roles_loop starts, so that roles_loop's CHECKPOINT reaches the server that stays.
 if [ ! -s "$PGDATA/PG_VERSION" ]; then
   POSTGRES_PASSWORD="$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n')"
   export POSTGRES_PASSWORD
+  bash /etc/freightflow/postgres/init.sh -c "shared_buffers=${POSTGRES_SHARED_BUFFERS:-32MB}" \
+    -c hba_file=/etc/freightflow/postgres/pg_hba.conf
 fi
+roles_loop &
 
 if [ -n "$STANZA" ]; then
   backup_config "$TARGET/ca.pem"
+  # Offline, from the data directory: the stanza exists before the first segment is pushed, so archive-push does not
+  # fail at start and leave the archiver backing off. backup_loop creates it online if the store was not up.
+  backup stanza-create --no-online > /dev/null || echo "backup: stanza-create before start failed for $STANZA"
   backup_loop &
   set -- -c archive_mode=on \
     -c "archive_command=pgbackrest --config=$BACKUP_CONF --stanza=$STANZA archive-push %p" \
