@@ -7,7 +7,8 @@ GC log (the service writes one when JAVA_TOOL_OPTIONS asks, benchmarks/compose.s
 after every collection, natural ones included, can be read beside the forced ones.
 
 The runtime images are JREs, without jcmd: it runs in a JDK container that shares the service's process namespace,
-as the service's user, so it reaches the JVM's attach socket through /proc/1/root/tmp. The service keeps its
+as the service's user and group (the kernel lets a process look into another only when both match), so it
+reaches the JVM's attach socket through /proc/1/root/tmp. The service keeps its
 read-only root, dropped capabilities and no-new-privileges.
 
     python3 benchmarks/heap_live.py --service notification-service --out benchmarks/out/soak/heap \\
@@ -28,7 +29,6 @@ from pathlib import Path
 REPOSITORY = Path(__file__).resolve().parent.parent
 # The JDK the service images are built with (notification-service/Dockerfile), pinned the same way.
 JDK = "maven:3.10.2-eclipse-temurin-21@sha256:451c216d03f7cb0a0a26f61bb037fe24dcebaf6aa4e3168789911619ff9aaea0"
-SERVICE_USER = "10001"
 TOP = 25
 ROW = re.compile(r"^\s*\d+:\s+(\d+)\s+(\d+)\s+(\S+)")
 TOTAL = re.compile(r"^Total\s+(\d+)\s+(\d+)")
@@ -42,9 +42,18 @@ def container(service: str, compose: list[str]) -> str:
     return out
 
 
+def owner(target: str) -> str:
+    """uid:gid of the target's PID 1, read from inside it."""
+    ids = subprocess.run(["docker", "exec", target, "sh", "-c", "echo $(id -u):$(id -g)"], capture_output=True,
+                         text=True, check=True).stdout.strip()
+    if not re.fullmatch(r"\d+:\d+", ids):
+        raise SystemExit(f"heap_live: cannot read the service's user: {ids!r}")
+    return ids
+
+
 def in_namespace(target: str, *command: str) -> str:
-    """A command in a JDK container sharing the target's process namespace, as the service's user."""
-    result = subprocess.run(["docker", "run", "--rm", f"--pid=container:{target}", "--user", SERVICE_USER,
+    """A command in a JDK container sharing the target's process namespace, as the service's user and group."""
+    result = subprocess.run(["docker", "run", "--rm", f"--pid=container:{target}", "--user", owner(target),
                              "--cap-drop", "ALL", "--security-opt", "no-new-privileges:true", "--network", "none",
                              "--entrypoint", command[0], JDK, *command[1:]],
                             capture_output=True, text=True, timeout=300)
