@@ -32,7 +32,8 @@ pattern fits here.
 - **Problem details for gateway errors.** `GatewayProblemHandler` (an `ErrorWebExceptionHandler`) turns every error
   the gateway itself produces into `application/problem+json`: `404 not-found` (no route), `413
   request-too-large`, `502 upstream-error`, `503 upstream-unavailable` (connection refused, unknown host),
-  `504 upstream-timeout`, anything else `500 internal-error`. Upstream problem responses pass through unchanged.
+  `503 upstream-busy` (no pooled connection free within 1 s, so not sent; ADR 0049), `504 upstream-timeout`,
+  anything else `500 internal-error`. Upstream problem responses pass through unchanged.
 
 ## Consequences
 - An outage or a slow service is a stable, documented problem type at the edge instead of a Netty error page.

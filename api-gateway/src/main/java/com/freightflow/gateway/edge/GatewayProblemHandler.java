@@ -4,6 +4,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.webflux.error.ErrorWebExceptionHandler;
 import org.springframework.core.annotation.Order;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.HttpStatusCode;
 import org.springframework.stereotype.Component;
@@ -13,7 +14,9 @@ import reactor.core.publisher.Mono;
 
 import java.net.ConnectException;
 import java.net.UnknownHostException;
+import java.util.Set;
 import java.util.concurrent.TimeoutException;
+import java.util.function.Predicate;
 
 /**
  * Every error the gateway produces itself leaves as {@code application/problem+json} (ADR 0015), in the same format
@@ -25,6 +28,14 @@ import java.util.concurrent.TimeoutException;
 public class GatewayProblemHandler implements ErrorWebExceptionHandler {
 
     private static final Logger log = LoggerFactory.getLogger(GatewayProblemHandler.class);
+    /**
+     * The upstream pool had no connection within its acquire timeout, or its queue was full. reactor-netty shades
+     * these classes into an internal package, so they are matched by name; PoolLimitsTest fails if that changes.
+     */
+    private static final Set<String> POOL_EXCEPTIONS = Set.of("PoolAcquireTimeoutException",
+            "PoolAcquirePendingLimitException");
+    private static final Predicate<Throwable> POOL_EXHAUSTED =
+            t -> POOL_EXCEPTIONS.contains(t.getClass().getSimpleName());
 
     @Override
     public Mono<Void> handle(ServerWebExchange exchange, Throwable ex) {
@@ -36,6 +47,13 @@ public class GatewayProblemHandler implements ErrorWebExceptionHandler {
             log.warn("Upstream unavailable for {}: {}", exchange.getRequest().getPath(), ex.getMessage());
             return Problems.write(exchange, HttpStatus.SERVICE_UNAVAILABLE, "upstream-unavailable",
                     "Service unavailable", "The service behind this route cannot be reached right now. Try again shortly.");
+        }
+        // Before the timeouts: reactor-netty's pool exceptions extend TimeoutException, but nothing was sent.
+        if (isCause(ex, POOL_EXHAUSTED)) {
+            log.warn("No connection free for {} within the pool's acquire timeout", exchange.getRequest().getPath());
+            return Problems.write(exchange, HttpStatus.SERVICE_UNAVAILABLE, "upstream-busy", "Service busy",
+                    "The service behind this route is at capacity and the request was not sent. Retry it shortly.",
+                    headers -> headers.set(HttpHeaders.RETRY_AFTER, "1"));
         }
         if (isCause(ex, TimeoutException.class)) {
             return upstreamTimeout(exchange);
@@ -81,8 +99,12 @@ public class GatewayProblemHandler implements ErrorWebExceptionHandler {
     }
 
     private static boolean isCause(Throwable ex, Class<? extends Throwable> type) {
+        return isCause(ex, type::isInstance);
+    }
+
+    private static boolean isCause(Throwable ex, Predicate<Throwable> matches) {
         for (Throwable t = ex; t != null; t = t.getCause()) {
-            if (type.isInstance(t)) {
+            if (matches.test(t)) {
                 return true;
             }
             if (t.getCause() == t) {

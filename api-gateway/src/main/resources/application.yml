@@ -70,6 +70,17 @@ spring:
           httpclient:
             connect-timeout: ${GATEWAY_CONNECT_TIMEOUT_MS:2000}
             response-timeout: ${GATEWAY_RESPONSE_TIMEOUT:15s}
+            # A bounded pool per service (ADR 0049). The default (elastic) opens a connection, and a mutual TLS
+            # handshake, for every request in flight: under overload that took 41 % of logistics' request CPU and
+            # ran the gateway out of heap. A request that waits longer than acquire-timeout for a connection is
+            # refused with 503 upstream-busy, never sent. Idle connections close before the services' 20 s
+            # keep-alive does, so the gateway never sends on one the service is closing.
+            pool:
+              type: fixed
+              max-connections: ${GATEWAY_POOL_MAX_CONNECTIONS:64}
+              acquire-timeout: ${GATEWAY_POOL_ACQUIRE_TIMEOUT_MS:1000}
+              max-idle-time: ${GATEWAY_POOL_MAX_IDLE_TIME:15s}
+              metrics: true
             # Mutual TLS to the services: TlsConfig's HttpClientCustomizer (ADR 0040).
           default-filters:
             # Only idempotent reads are retried at the edge. A POST is never retried here, even with an
