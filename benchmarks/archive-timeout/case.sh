@@ -8,6 +8,7 @@ if [ "$(id -u)" = 0 ]; then
   status=0
   "$(command -v gosu || command -v su-exec)" postgres sh /case.sh "$@" || status=$?
   cp /tmp/out/* /out/
+  chmod a+r /out/*
   exit "$status"
 fi
 CASE="$1"
