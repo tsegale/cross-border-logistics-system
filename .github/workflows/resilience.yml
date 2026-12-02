@@ -8,8 +8,8 @@ on:
   workflow_dispatch:
     inputs:
       suites:
-        description: "Comma-separated: knee, soak, chaos, restore, base-images"
-        default: "knee,soak,chaos,restore,base-images"
+        description: "Comma-separated: knee, soak, chaos, restore, archiver, base-images"
+        default: "knee,soak,chaos,restore,archiver,base-images"
         required: true
       soak_hours:
         description: "Soak length in hours"
@@ -226,6 +226,26 @@ jobs:
         run: |
           docker inspect -f '{{.Name}} running={{.State.Running}} exit={{.State.ExitCode}} oom={{.State.OOMKilled}}' $(docker compose ps -aq)
           docker compose logs --tail 200 banking-db banking-service objectstore logistics-service
+
+  archiver:
+    name: archive_timeout after a start and a promotion
+    if: contains(inputs.suites, 'archiver')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Record the runner
+        run: |
+          mkdir -p archiver
+          echo "$(lscpu | sed -n 's/^Model name:[[:space:]]*//p' | head -1), $(nproc) vCPUs, $(free -m | awk '/^Mem:/ {print $2}') MiB" | tee archiver/runner.txt
+      - name: Write every 2 s and sample the archiver every 5 s, for 7 minutes per case
+        run: sh benchmarks/archive-timeout/probe.sh archiver 420 | tee archiver/summary.txt
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: archiver-${{ github.run_id }}
+          path: archiver/
+          retention-days: 90
 
   base-images:
     name: Runtime bases compared
