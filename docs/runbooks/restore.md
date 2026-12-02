@@ -4,8 +4,8 @@ When: a database's volume is lost or corrupt, or a bad change (a migration, an o
 undone by going back to a point in time. ADR 0046.
 
 **What exists.** Every database (banking, logistics, notification, keycloak) archives each WAL segment to the
-object store as it fills, and at least every 60 s (`ARCHIVE_TIMEOUT_SECONDS`). It takes a full base backup at
-first start and then daily (`BACKUP_INTERVAL_SECONDS`), keeping two (`BACKUP_RETENTION_FULL`). Everything is
+object store as it fills, and at least every 60 s (`ARCHIVE_TIMEOUT_SECONDS`) once it is healthy. It takes a full
+base backup at first start and then daily (`BACKUP_INTERVAL_SECONDS`), keeping two (`BACKUP_RETENTION_FULL`). Everything is
 encrypted with `secrets/backup_cipher_pass`, which is lost with the secrets if nobody copied it.
 
 **Check first.**
@@ -35,11 +35,15 @@ A database that crashed leaves `postmaster.pid` in its data directory, and pgBac
 banking-db`), then delete that one file through the same kind of one-off container, or empty the directory if the
 volume is what was lost.
 
-The database replays the archive up to the target and opens. Leave the service stopped until step 2 is done.
+`restore.sh` replays the archive up to the target in its one-off container, promotes a new timeline, and returns
+only once that timeline is protected: its first segment archived (`pgbackrest check`) and a full backup of its own
+taken ("restore: banking protected: timeline N archived, with a full backup of its own"). Until then a second loss
+of the volume would restore the old timeline, rolled-back data included (ADR 0046). It refuses
+`--target-action=pause` or `shutdown` for that reason. If it fails, it says why and stops the database: fix the
+archive (`check` above) and run it again.
 
-After a restore to a point in time, the database takes a full backup on its new timeline as it starts (its log says
-"full backup of banking taken on its new timeline"). Until that line, a second loss of the volume restores the old
-timeline, rolled-back data included: wait for it before taking traffic.
+The database is healthy only once `pgbackrest check` passes on its timeline, so `up --wait` also waits for the
+archive. Leave the service stopped until step 2 is done.
 
 ## 2. Put the rest of the stack in step
 

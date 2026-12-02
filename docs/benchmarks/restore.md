@@ -4,10 +4,13 @@ How long a restore of banking's database takes from stopping the service to serv
 (RPO), and whether anything is held or paid twice afterwards. Method in ADR 0046; script `scripts/restore_drill.py`,
 run by `.github/workflows/resilience.yml` (suite `restore`); runbook docs/runbooks/restore.md.
 
-The drill books shipments through the gateway around a full backup, then restores banking twice:
+The drill books shipments through the gateway around a full backup, then restores banking three times:
 1. **To a point in time** T, with bookings after T to be undone. Then `scripts/after_restore.py`, twice: the second
    run must change nothing.
-2. **After a crash:** more bookings, banking's database SIGKILLed and its data directory emptied (the volume lost),
+2. **A crash the moment the first restore is up:** banking's database SIGKILLed and its data directory emptied,
+   restored to the latest archived WAL. It must hold exactly the holds at T: none of those the first restore rolled
+   back may come back.
+3. **After a crash:** more bookings, banking's database SIGKILLed and its data directory emptied (the volume lost),
    restored to the latest archived WAL, then `after_restore.py`.
 
 After each it waits for every reauthorisation and runs the invariant auditor. It passes only if no shipment holds
@@ -26,8 +29,9 @@ GitHub-hosted runner: Intel Xeon 6975P-C, 4 vCPUs, 15,701 MiB.
 
 - **RPO stays inside `archive_timeout`.** The archiver had shipped segment `00000002000000000000000A` 115 s before
   the crash, with no failures; nothing was written between then and the last 10 bookings, so only those were lost.
-  Postgres switches segments on `archive_timeout` (60 s) only when something was written, so the bound is 60 s of
-  commits, never 60 s of wall time.
+  Postgres switches segments on `archive_timeout` (60 s) only when something was written, and a check on an idle
+  database starts the 60 s again, so the bound is 60 s of commits, never 60 s of wall time. That held here only
+  because the backup on the new timeline had woken the checkpointer; see below.
 - **The point-in-time restore left a backup on its new timeline.** It was already there when the drill first
   checked, 236.9 s after the restore began, before the crash. The drill now fails without it.
 - **Nothing was paid or held twice.** Each lost hold got one REAUTHORISE with that hold's key, and a second run of
@@ -47,11 +51,41 @@ What the failed runs found, each fixed before the next:
 - **573.6 s to serve again (46523449308).** The database was back in seconds; the gateway kept the restarted banking
   container's old address for up to 600 s, and the JVMs kept a failed DNS lookup 10 s. The gateway now resolves every
   5 s (`UpstreamDns`) and the JVMs cache 5 s, 1 s for a failure (ADR 0045). The drill then stopped on a compose error.
-- **Ten shipments holding twice (46576722151).** The crash came 3 minutes after the point-in-time restore. Its only
-  backup was still the one from the old timeline, and the new timeline's WAL had not reached the archive, so the
-  second restore replayed the old timeline past T. The ten holds the first restore had undone came back, beside the
-  reauthorisations that replaced them. A database now takes a full backup as soon as its timeline changes
-  (`infra/postgres/start.sh`, ADR 0046).
+- **Ten shipments holding twice (46576722151).** The crash came 3 min 22 s after the point-in-time restore. Its only
+  backup was still the one from the old timeline. The archive had the new timeline's history file, but not its first
+  segment (`000000020000000000000007`), so the second restore took the old timeline's segment 7 and replayed it past
+  T (redo to 0/701E670, the first restore had stopped at 0/7013CA8). The ten holds the first restore had undone came
+  back, beside the reauthorisations that replaced them.
+
+  The segment had not failed to archive: banking's log, complete from the restore on, has no failed archive command.
+  It was never switched. `archive_timeout` does nothing until the checkpointer first wakes, up to
+  `checkpoint_timeout` (300 s) after a start or a promotion (next section), and the crash came 202 s after the
+  promotion. A database first took a full backup when its timeline changed (0c2e885), which closed the window only
+  when the backup won the race; on a laptop, with that backup removed, the worst case brought all ten rolled-back
+  rows of a test table back. Now `restore.sh` returns only once the new timeline is archived and backed up, the
+  database is healthy only then, `start.sh` wakes the checkpointer once recovery ends, and the drill crashes the
+  restored database the moment it is up (ADR 0046).
+
+## `archive_timeout` after a start and a promotion
+
+`benchmarks/archive-timeout/probe.sh`, run by the Resilience workflow (suite `archiver`): PostgreSQL 17.12 (the
+image `infra/postgres` builds on), WAL archived by `cp`, `archive_timeout` 60 s, `checkpoint_timeout` at its default
+of 300 s, a row written every 2 s, and the archiver sampled every 5 s. Run 46894511509, GitHub-hosted runner: Intel
+Xeon 6975P-C, 4 vCPUs, 15,701 MiB.
+
+| Case | First segment switched by time | Then |
+| --- | ---: | --- |
+| A new cluster, started and written to | 301 s after the writes began | every 60 s |
+| Restored to a point in time and promoted | 306 s | (the run ended at 420 s) |
+| The same, then one `CHECKPOINT` | 61 s | every 60 s |
+
+No archive command failed and no segment waited in `archive_status` in any case: each segment was archived as soon
+as it was switched. What was missing was the switch. The checkpointer bounds its sleep by `archive_timeout` only
+outside recovery, the server starts it during recovery, and nothing wakes it when recovery ends
+(`src/backend/postmaster/checkpointer.c`, ADR 0046), so its first sleep is a whole `checkpoint_timeout`. A
+requested checkpoint wakes it. The same three cases on a laptop (Docker Desktop, 2026-12-02) agreed: no switch in
+78 s with `checkpoint_timeout` 300 s, the first at 31 s with 30 s, and every 10 s from the first write with
+`archive_timeout` 10 s and one `CHECKPOINT` after the start.
 
 The seconds lost after the crash are recorded from run 46585661050 on. Earlier runs measured them from the bookings
 before the last batch, idle time included (185.4 s in 46565629806), and are not comparable.
