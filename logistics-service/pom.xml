@@ -200,6 +200,12 @@
             <artifactId>testcontainers-toxiproxy</artifactId>
             <scope>test</scope>
         </dependency>
+        <!-- Waits for an outcome to a deadline instead of asserting on one round (version from Boot's BOM) -->
+        <dependency>
+            <groupId>org.awaitility</groupId>
+            <artifactId>awaitility</artifactId>
+            <scope>test</scope>
+        </dependency>
         <!-- The realm and the client-credentials path against a real Keycloak (ADR 0016, ADR 0019) -->
         <dependency>
             <groupId>com.github.dasniko</groupId>

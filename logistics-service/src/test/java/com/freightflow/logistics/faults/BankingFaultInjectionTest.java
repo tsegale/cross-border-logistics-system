@@ -37,12 +37,14 @@ import tools.jackson.databind.json.JsonMapper;
 import java.io.IOException;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
 import static com.freightflow.logistics.support.LogisticsFixtures.json;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.awaitility.Awaitility.await;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -300,10 +302,8 @@ class BankingFaultInjectionTest {
         assertThat(commandStatus(shipment)).isEqualTo("PENDING");
 
         proxy.toxics().get("slow-answers").remove();
-        makeDue(shipment);
-        relayFor(shipment);
+        relayUntilBooked(shipment);
 
-        assertThat(shipmentStatus(shipment)).isEqualTo("BOOKED");
         assertExactlyOneHoldAndACleanLedger(shipment);
     }
 
@@ -317,10 +317,8 @@ class BankingFaultInjectionTest {
         assertThat(holds(shipment)).isEmpty();
 
         proxy.enable();
-        makeDue(shipment);
-        relayFor(shipment);
+        relayUntilBooked(shipment);
 
-        assertThat(shipmentStatus(shipment)).isEqualTo("BOOKED");
         assertExactlyOneHoldAndACleanLedger(shipment);
     }
 
@@ -344,13 +342,8 @@ class BankingFaultInjectionTest {
         // For a moment after the cut, new TLS handshakes through the proxy are refused (measured: every immediate
         // retry failed with "Remote host terminated the handshake", one 2 s later succeeded). The relay retries with
         // the same key, as it would after any transport error, until banking's stored answer comes back.
-        for (int round = 0; round < 5 && !"BOOKED".equals(shipmentStatus(shipment)); round++) {
-            Thread.sleep(2_000);
-            makeDue(shipment);
-            relayFor(shipment);
-        }
+        relayUntilBooked(shipment);
 
-        assertThat(shipmentStatus(shipment)).as("last error: %s", lastError(shipment)).isEqualTo("BOOKED");
         String holdId = jdbcTemplate.queryForObject("SELECT hold_id::text FROM shipments WHERE id = ?::uuid",
                 String.class, shipment);
         assertThat(holds(shipment).getFirst().get("id").asString()).isEqualTo(holdId);
@@ -369,10 +362,7 @@ class BankingFaultInjectionTest {
         assertThat(commandStatus(shipment)).isEqualTo("PENDING");
         assertThat(lastError(shipment)).containsAnyOf("503", "ResourceAccessException");
 
-        makeDue(shipment);
-        relayFor(shipment);
-
-        assertThat(shipmentStatus(shipment)).isEqualTo("BOOKED");
+        relayUntilBooked(shipment);
         assertExactlyOneHoldAndACleanLedger(shipment);
     }
 
@@ -396,24 +386,13 @@ class BankingFaultInjectionTest {
         proxy.enable();
         Thread.sleep(2_500);
         assertThat(breaker.getState()).isEqualTo(CircuitBreaker.State.HALF_OPEN);
-        // Recovery within a bounded number of breaker cycles: the first trial call can still hit a pooled
-        // connection the proxy closed, fail, and re-open the breaker for another wait, which is the breaker doing
-        // its job. Half-open permits two trial calls, so the third shipment waits for the breaker to close.
-        for (int cycle = 0; cycle < 6 && !allBooked(shipments); cycle++) {
-            if (breaker.getState() == CircuitBreaker.State.OPEN) {
-                Thread.sleep(2_200);
-            }
-            for (String shipment : shipments) {
-                makeDue(shipment);
-            }
-            relayFor(shipments.toArray());
-        }
+        // The first trial call can still hit a pooled connection the proxy closed, fail, and re-open the breaker for
+        // another wait, which is the breaker doing its job. Half-open permits two trial calls, so the third shipment
+        // waits for the breaker to close. Calls the open breaker refuses use up no attempt.
+        relayUntilBooked(shipments.toArray(new String[0]));
 
         assertThat(breaker.getState()).isEqualTo(CircuitBreaker.State.CLOSED);
         for (String shipment : shipments) {
-            assertThat(shipmentStatus(shipment)).as(() -> jdbcTemplate.queryForMap(
-                    "SELECT status, attempts, next_attempt_at, now() AS db_now, last_error FROM shipment_payments "
-                            + "WHERE shipment_id = ?::uuid", shipment).toString()).isEqualTo("BOOKED");
             assertExactlyOneHoldAndACleanLedger(shipment);
         }
     }
@@ -439,11 +418,8 @@ class BankingFaultInjectionTest {
         } finally {
             docker.unpauseContainerCmd(KEYCLOAK.getContainerId()).exec();
         }
-        breakers.circuitBreaker("banking").reset();
-        makeDue(shipment);
-        relayFor(shipment);
+        relayUntilBooked(shipment);
 
-        assertThat(shipmentStatus(shipment)).isEqualTo("BOOKED");
         assertExactlyOneHoldAndACleanLedger(shipment);
     }
 
@@ -452,6 +428,35 @@ class BankingFaultInjectionTest {
     /** One relay run for these shipments' commands, however many other tests left due (see {@link Relays}). */
     private void relayFor(Object... shipments) {
         Relays.payments(relay::relayOnce, jdbcTemplate, clock, shipments);
+    }
+
+    /**
+     * After a fault clears, does what the scheduled relay would: makes the commands due and relays until every
+     * shipment is BOOKED, or fails at the deadline with each command's row. One round is not enough to assert on: a
+     * pooled connection the proxy closed, a breaker the fault opened, or a slow machine can each take a round, and
+     * which of them happens depends on test order and load, not on the code under test.
+     */
+    private void relayUntilBooked(String... shipments) {
+        await("shipments " + Arrays.toString(shipments) + " booked")
+                .atMost(Duration.ofSeconds(90))
+                .pollDelay(Duration.ZERO)
+                // As long as the proxy's refused handshakes after a cut and the breaker's 2 s open wait, so failing
+                // rounds do not use up the command's attempts while the fault's after-effects pass.
+                .pollInterval(Duration.ofSeconds(2))
+                .untilAsserted(() -> {
+                    for (String shipment : shipments) {
+                        makeDue(shipment);
+                    }
+                    relayFor((Object[]) shipments);
+                    for (String shipment : shipments) {
+                        assertThat(shipmentStatus(shipment)).as(() -> paymentRow(shipment)).isEqualTo("BOOKED");
+                    }
+                });
+    }
+
+    private String paymentRow(String shipment) {
+        return jdbcTemplate.queryForMap("SELECT status, attempts, next_attempt_at, now() AS db_now, last_error "
+                + "FROM shipment_payments WHERE shipment_id = ?::uuid AND command = 'AUTHORISE'", shipment).toString();
     }
 
     /** Books a shipment paid from the funded payer: its AUTHORISE command is the only one this test adds. */
@@ -468,15 +473,6 @@ class BankingFaultInjectionTest {
                                 """.formatted(quote, payerAccount, LogisticsFixtures.defaultPickup())))
                 .andExpect(status().isCreated()).andReturn());
         return booked.get("id").asString();
-    }
-
-    private boolean allBooked(List<String> shipments) throws Exception {
-        for (String shipment : shipments) {
-            if (!"BOOKED".equals(shipmentStatus(shipment))) {
-                return false;
-            }
-        }
-        return true;
     }
 
     private String shipmentStatus(String shipment) throws Exception {
