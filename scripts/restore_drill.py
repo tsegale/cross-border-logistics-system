@@ -3,8 +3,14 @@
 1. To a point in time. Bookings before and after the point T, then banking restored to T. RTO is the time from
    stopping banking until the gateway serves its accounts again. The restored database must hold exactly the holds
    that existed at T.
-2. To the latest archived WAL, after its database crashed (SIGKILL) and its volume was lost (emptied). RPO is what the
+2. The worst case for the first: banking's database crashes and loses its volume the moment the restored database is
+   up. Restored to the latest archived WAL, it must hold exactly the holds the first restore left: none that the
+   first restore rolled back may come back (ADR 0046).
+3. To the latest archived WAL, after its database crashed (SIGKILL) and its volume was lost (emptied). RPO is what the
    archive did not have yet: the holds lost, and the age of the oldest of them at the crash.
+
+From the first restore on, banking's archiver is sampled every 5 s (pg_stat_archiver and the segments waiting in
+pg_wal/archive_status), so a crash's RPO can be read against what had been switched and what had been archived.
 
 After each, scripts/after_restore.py puts the stack back in step: sequences moved past the topics, a REAUTHORISE
 for every hold the restore lost. Then nothing may be paid twice: every shipment has at most one active hold, the
@@ -20,6 +26,7 @@ import argparse
 import json
 import subprocess
 import sys
+import threading
 import time
 import urllib.error
 from datetime import datetime, timezone
@@ -57,6 +64,43 @@ def holds() -> dict[str, float]:
     return {hold: float(created) for hold, created in (row.split() for row in rows.splitlines() if row)}
 
 
+class ArchiverSamples:
+    """pg_stat_archiver and the .ready files every 5 s, in a thread, until stopped; nothing while the database is
+    down."""
+
+    QUERY = ("SELECT json_build_object('timeline', (SELECT timeline_id FROM pg_control_checkpoint()), "
+             "'current_wal', pg_walfile_name(pg_current_wal_insert_lsn()), 'archived_count', archived_count, "
+             "'last_archived_wal', last_archived_wal, 'last_archived_time', last_archived_time, "
+             "'failed_count', failed_count, 'last_failed_wal', last_failed_wal, "
+             "'last_failed_time', last_failed_time) FROM pg_stat_archiver")
+
+    def __init__(self) -> None:
+        self.samples: list[dict] = []
+        self._stop = threading.Event()
+        self._thread = threading.Thread(target=self._run, daemon=True)
+
+    def start(self) -> None:
+        self._thread.start()
+
+    def stop(self) -> list[dict]:
+        self._stop.set()
+        self._thread.join(timeout=60)
+        return self.samples
+
+    def _run(self) -> None:
+        while not self._stop.wait(5):
+            at = datetime.now(timezone.utc).isoformat(timespec="seconds")
+            try:
+                out = compose("exec", "-T", "banking-db", "sh", "-c",
+                              f'psql -U "$POSTGRES_USER" -d banking -qtAXc "{self.QUERY}" && '
+                              'ls "$PGDATA/pg_wal/archive_status"').splitlines()
+            except Exception:  # noqa: BLE001 the database is down for a restore
+                continue
+            sample = {"at": at, **json.loads(out[0])}
+            sample["ready"] = [name[:-len(".ready")] for name in out[1:] if name.endswith(".ready")]
+            self.samples.append(sample)
+
+
 def pgbackrest(*args: str) -> str:
     return compose("exec", "-T", "banking-db", "pgbackrest", "--config=/tmp/pgbackrest/pgbackrest.conf",
                    "--stanza=banking", *args)
@@ -73,6 +117,23 @@ def backup_on_current_timeline(started: float, timeout: float = 300) -> float | 
             return round(time.monotonic() - started, 1)
         time.sleep(5)
     return None
+
+
+def crash_and_restore_latest() -> float:
+    """SIGKILLs banking's database, empties its volume and restores it to the latest archived WAL; returns once the
+    restored database is healthy (restore.sh and start.sh have protected its timeline). Returns the monotonic time
+    of the crash."""
+    compose("kill", "-s", "SIGKILL", "banking-db")
+    crashed = time.monotonic()
+    compose("stop", "banking-service")
+    # The volume is lost: emptied, not removed, so that the drill needs no rights over Docker's volumes. A crashed
+    # database left on its volume would also keep postmaster.pid, which pgBackRest refuses to restore over.
+    compose("run", "--rm", "--no-deps", "--entrypoint", "/bin/sh", "banking-db", "-c",
+            'find "$PGDATA" -mindepth 1 -delete')
+    compose("run", "--rm", "--no-deps", "--entrypoint", "/bin/sh", "banking-db",
+            "/etc/freightflow/postgres/restore.sh")
+    compose("up", "-d", "--wait", "--no-deps", "banking-db")
+    return crashed
 
 
 def book_one(account: str, run: str, index: int) -> str:
@@ -162,14 +223,33 @@ def main() -> None:
     time.sleep(2)
     log(f"T = {target}, {holds_at_target} holds; bookings after it")
     after = book(account, run, 200)
+    before_restore = holds()
     pgbackrest("check")  # switches and archives the current WAL segment
+    sampler = ArchiverSamples()
+    sampler.start()
 
     log("restore 1: banking to T")
     started = time.monotonic()
     compose("stop", "banking-service", "banking-db")
     compose("run", "--rm", "--no-deps", "--entrypoint", "/bin/sh", "banking-db",
             "/etc/freightflow/postgres/restore.sh", "--type=time", f"--target={target}", "--target-action=promote")
-    compose("up", "-d", "--wait", "--no-deps", "banking-db", "banking-service")
+    compose("up", "-d", "--wait", "--no-deps", "banking-db")
+    restored = holds()
+    rolled_back = set(before_restore) - set(restored)
+
+    log(f"restore 2: banking's database crashes as soon as it is up; {len(rolled_back)} holds were rolled back")
+    crash_started = crash_and_restore_latest()
+    after_crash = holds()
+    returned = sorted(rolled_back & set(after_crash))
+    result["crash_after_promotion"] = {
+        "holds_restored_to_t": len(restored), "holds_rolled_back": len(rolled_back),
+        "holds_after_crash_restore": len(after_crash), "rolled_back_holds_returned": len(returned),
+        "holds_lost": len(set(restored) - set(after_crash)),
+        "restore_seconds": round(time.monotonic() - crash_started, 1)}
+    log(f"restore 2: {len(after_crash)} holds after the crash, {len(returned)} of the rolled-back ones back, "
+        f"{result['crash_after_promotion']['holds_lost']} lost")
+
+    compose("up", "-d", "--wait", "--no-deps", "banking-service")
     rto = serving_again(started)
     holds_after = int(sql("banking", "SELECT count(*) FROM holds"))
     first = after_restore("pitr")
@@ -185,7 +265,7 @@ def main() -> None:
     log(f"restore 1: backup on the new timeline {result['point_in_time']['backup_on_new_timeline_seconds']} s "
         f"after the restore began")
 
-    log("restore 2: banking crashes; restored to the latest archived WAL")
+    log("restore 3: banking crashes; restored to the latest archived WAL")
     book(account, run, 300)
     before = holds()
     crashed_at = float(sql("banking", "SELECT extract(epoch FROM now())"))
@@ -195,16 +275,8 @@ def main() -> None:
                               "round(extract(epoch FROM now() - last_archived_time)::numeric, 1), "
                               "'failed_count', failed_count, 'last_failed_wal', last_failed_wal) "
                               "FROM pg_stat_archiver")
-    compose("kill", "-s", "SIGKILL", "banking-db")
-    started = time.monotonic()
-    compose("stop", "banking-service")
-    # The volume is lost: emptied, not removed, so that the drill needs no rights over Docker's volumes. A crashed
-    # database left on its volume would also keep postmaster.pid, which pgBackRest refuses to restore over.
-    compose("run", "--rm", "--no-deps", "--entrypoint", "/bin/sh", "banking-db", "-c",
-            'find "$PGDATA" -mindepth 1 -delete')
-    compose("run", "--rm", "--no-deps", "--entrypoint", "/bin/sh", "banking-db",
-            "/etc/freightflow/postgres/restore.sh")
-    compose("up", "-d", "--wait", "--no-deps", "banking-db", "banking-service")
+    started = crash_and_restore_latest()
+    compose("up", "-d", "--wait", "--no-deps", "banking-service")
     rto = serving_again(started)
     after_latest = holds()
     missing = [created for hold, created in before.items() if hold not in after_latest]
@@ -216,7 +288,8 @@ def main() -> None:
         "rpo_seconds": round(crashed_at - min(missing), 1) if missing else 0.0,
         "archiver_at_crash": json.loads(archiver), "after_restore": lost,
         **settled_once()}
-    log(f"restore 2: RTO {rto} s; RPO {result['latest']['rpo_holds_lost']} holds, "
+    result["archiver_samples"] = sampler.stop()
+    log(f"restore 3: RTO {rto} s; RPO {result['latest']['rpo_holds_lost']} holds, "
         f"{result['latest']['rpo_seconds']} s of commits")
 
     Path(args.json).write_text(json.dumps(result, indent=2))
@@ -225,6 +298,9 @@ def main() -> None:
     ok = ok and result["point_in_time"]["holds_after_restore"] == holds_at_target
     ok = ok and result["point_in_time"]["after_restore_again"].get("reauthorised") == 0
     ok = ok and result["point_in_time"]["backup_on_new_timeline_seconds"] is not None
+    crash = result["crash_after_promotion"]
+    ok = ok and crash["rolled_back_holds_returned"] == 0 and crash["holds_lost"] == 0
+    ok = ok and crash["holds_after_crash_restore"] == holds_at_target
     log("drill passed" if ok else "drill FAILED")
     sys.exit(0 if ok else 1)
 
