@@ -1,7 +1,7 @@
 #!/bin/sh
-# The database container's healthcheck: healthy only once the server takes connections and start.sh has set up its
-# roles (roles.sh, ADR 0048). Its dependants wait for healthy, so nothing connects before the owner and the runtime
-# role are as ADR 0048 says, and a database still recovering from a restore stays unhealthy.
+# The database's healthcheck (ADR 0048): healthy once roles.sh has run and the server takes connections.
+# pg_isready runs by exec, as the shell's last act: a healthcheck that times out is killed, and a child it left
+# behind would be reaped by whoever is PID 1 (compose's init: true makes that Docker's init, not the postmaster).
 set -eu
-pg_isready -q -h /var/run/postgresql -U postgres -d "$POSTGRES_DB"
 [ -f /var/run/postgresql/freightflow-roles-ready ]
+exec pg_isready -q -h /var/run/postgresql -U postgres -d "$POSTGRES_DB"

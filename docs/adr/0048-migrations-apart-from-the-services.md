@@ -31,6 +31,13 @@ image makes a superuser: a compromised service could log in as a superuser, drop
   its healthcheck passes (`healthcheck.sh` waits for its marker): it creates the owner, states every attribute (so a
   role changed by hand is put back), gives it the password from its secret and the database. A new volume's superuser
   gets a random password at init that nobody keeps.
+- **Nothing outside the postmaster's own children is reaped by it.** The postmaster takes any child exiting with 2
+  or more for a crashed backend and restarts the whole server. As PID 1 it also inherited orphans: a healthcheck that
+  timed out under load was killed and left its `pg_isready` (exit 2, no response) behind, and on the laptop all four
+  databases went through crash recovery in the same minute, twice (the first time while Keycloak's logins took
+  minutes). Compose now runs every database with `init: true`, so Docker's init is PID 1 and reaps such orphans, and
+  `healthcheck.sh` ends by `exec`ing `pg_isready`, leaving no child to orphan. The old one-command healthcheck had
+  neither problem: `sh -c` runs a single command in its own place.
 - **An existing volume is converted in place.** Its owner is the bootstrap superuser, which can never lose the
   attribute, so `roles.sh` has a temporary superuser rename it `postgres`, creates a new owner under the old name, gives
   it everything the bootstrap role owned in the schema (tables, sequences, routines, types), copies the default

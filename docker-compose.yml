@@ -128,6 +128,9 @@ services:
     # TLS from the internal CA, required for every TCP connection (infra/postgres, ADR 0039). As the image's postgres
     # user from the start, so the key it copies is its own.
     entrypoint: ["/bin/sh", "/etc/freightflow/postgres/start.sh"]
+    # Docker's init as PID 1: a process a healthcheck or `docker exec` leaves behind is reaped by it, not by the
+    # postmaster, which takes any child it did not start exiting with 2 or more for a crashed backend (ADR 0048).
+    init: true
     user: "70:70"
     environment:
       POSTGRES_DB: banking
@@ -172,6 +175,9 @@ services:
     # TLS from the internal CA, required for every TCP connection (infra/postgres, ADR 0039). As the image's postgres
     # user from the start, so the key it copies is its own.
     entrypoint: ["/bin/sh", "/etc/freightflow/postgres/start.sh"]
+    # Docker's init as PID 1: a process a healthcheck or `docker exec` leaves behind is reaped by it, not by the
+    # postmaster, which takes any child it did not start exiting with 2 or more for a crashed backend (ADR 0048).
+    init: true
     user: "70:70"
     environment:
       POSTGRES_DB: logistics
@@ -216,6 +222,9 @@ services:
     # TLS from the internal CA, required for every TCP connection (infra/postgres, ADR 0039). As the image's postgres
     # user from the start, so the key it copies is its own.
     entrypoint: ["/bin/sh", "/etc/freightflow/postgres/start.sh"]
+    # Docker's init as PID 1: a process a healthcheck or `docker exec` leaves behind is reaped by it, not by the
+    # postmaster, which takes any child it did not start exiting with 2 or more for a crashed backend (ADR 0048).
+    init: true
     user: "70:70"
     environment:
       POSTGRES_DB: notification
@@ -263,6 +272,9 @@ services:
     # TLS from the internal CA, required for every TCP connection (infra/postgres, ADR 0039). As the image's postgres
     # user from the start, so the key it copies is its own.
     entrypoint: ["/bin/sh", "/etc/freightflow/postgres/start.sh"]
+    # Docker's init as PID 1: a process a healthcheck or `docker exec` leaves behind is reaped by it, not by the
+    # postmaster, which takes any child it did not start exiting with 2 or more for a crashed backend (ADR 0048).
+    init: true
     user: "70:70"
     environment:
       POSTGRES_DB: keycloak
