@@ -41,6 +41,10 @@ watch_certificates() {
   done
 }
 
+sql() {
+  psql -h /var/run/postgresql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -qtAXc "$1"
+}
+
 # The timeline of the latest backup's first WAL segment, and the cluster's, both as 8 hex digits.
 backup_timeline() {
   backup info --output=json | grep -o '"start":"[0-9A-F]\{24\}"' | tail -1 | cut -c10-17
@@ -52,8 +56,15 @@ current_timeline() {
 }
 
 # Retried until it succeeds: a database recovering from a restore is read-only until it is promoted.
+#
+# Then one CHECKPOINT. The checkpointer bounds its sleep by archive_timeout only outside recovery, and the server
+# starts it during recovery (crash recovery, a restore, even the moment a clean start takes), so its first sleep is a
+# whole checkpoint_timeout (300 s), and nothing wakes it when recovery ends: until then no segment is switched by
+# time, however much is written. A requested checkpoint wakes it, and from then on archive_timeout holds
+# (PostgreSQL 17, src/backend/postmaster/checkpointer.c; docs/benchmarks/restore.md).
 roles_loop() {
   until pg_isready -q -h /var/run/postgresql && sh /etc/freightflow/postgres/roles.sh; do sleep 3; done
+  until sql CHECKPOINT; do sleep 3; done
   touch "$ROLES_READY"
 }
 
