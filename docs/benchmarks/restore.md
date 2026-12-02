@@ -18,6 +18,26 @@ twice, no reauthorisation is left pending, and every invariant holds. RTO runs f
 booking through the gateway succeeds. RPO is the holds the restore lost, and the age at the crash of the oldest of
 them.
 
+## Run 46898560111
+
+GitHub-hosted runner: Intel Xeon 6975P-C, 4 vCPUs, 15,701 MiB. The first run with `restore.sh` protecting the new
+timeline and the crash the moment the first restore is up.
+
+| Restore | RTO | Lost | No shipment holds twice | Invariants |
+| --- | --- | --- | --- | --- |
+| To a point in time | 38.5 s | the 10 bookings after T, by design | yes | hold |
+| Crash the moment the first restore is up | 12.7 s to healthy | nothing: 20 holds before, 20 after; 0 of the 10 rolled back came back | yes | (checked after) |
+| Latest WAL after a crash | 29.0 s | 10 holds, the oldest committed 4.7 s before the crash; reauthorised | yes | hold |
+
+- **Nothing rolled back came back.** The restore returned only once timeline 3's first segment was archived and its
+  full backup taken, so the crash restore had the new timeline's WAL and backup to recover from.
+- **The archiver, sampled every 5 s, never failed** and never had more than one segment waiting. After the database
+  was healthy, segments were switched 123 s apart while it was mostly idle (an idle check starts the 60 s again),
+  then 56 s and 62 s apart while bookings ran: `archive_timeout` held. At the last crash it had archived 12.0 s
+  before.
+- **RTO to a point in time rose from about 20 s to 38.5 s,** because it now includes the second restore and the wait
+  for the archive and the backup.
+
 ## Run 46591125890
 
 GitHub-hosted runner: Intel Xeon 6975P-C, 4 vCPUs, 15,701 MiB.
@@ -46,6 +66,7 @@ GitHub-hosted runner: Intel Xeon 6975P-C, 4 vCPUs, 15,701 MiB.
 | 46576722151 | Intel Xeon 6973P-C, 4 vCPUs, 15,982 MiB | 23.5 s | 24.4 s | 20 holds | 10 | no |
 | 46585661050 | Intel Xeon 6975P-C, 4 vCPUs, 15,701 MiB | 19.6 s | 23.0 s | 10 holds, 4.3 s | 0 | yes |
 | 46591125890 | Intel Xeon 6975P-C, 4 vCPUs, 15,701 MiB | 20.2 s | 20.9 s | 10 holds, 4.5 s | 0 | yes |
+| 46898560111 | Intel Xeon 6975P-C, 4 vCPUs, 15,701 MiB | 38.5 s | 29.0 s | 10 holds, 4.7 s | 0 | yes |
 
 What the failed runs found, each fixed before the next:
 - **573.6 s to serve again (46523449308).** The database was back in seconds; the gateway kept the restarted banking
@@ -78,6 +99,8 @@ Xeon 6975P-C, 4 vCPUs, 15,701 MiB.
 | A new cluster, started and written to | 301 s after the writes began | every 60 s |
 | Restored to a point in time and promoted | 306 s | (the run ended at 420 s) |
 | The same, then one `CHECKPOINT` | 61 s | every 60 s |
+
+Run 46898560111, on an AMD EPYC 9V74, 4 vCPUs, 15,983 MiB: 302 s, 300 s and 61 s.
 
 No archive command failed and no segment waited in `archive_status` in any case: each segment was archived as soon
 as it was switched. What was missing was the switch. The checkpointer bounds its sleep by `archive_timeout` only
