@@ -18,7 +18,6 @@ jcmd and jfr run in a JDK container (benchmarks/jvm_attach.py).
 from __future__ import annotations
 
 import argparse
-import json
 import re
 import subprocess
 import sys
@@ -28,7 +27,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from jvm_attach import COMPOSE, container, in_namespace, jdk_tool  # noqa: E402
+from jvm_attach import COMPOSE, container, in_namespace, jdk_stream, jdk_tool  # noqa: E402
 
 VIEWS = ["hot-methods", "thread-cpu-load", "contention-by-site", "socket-reads-by-host", "latencies-by-type",
          "container-cpu-usage", "container-cpu-throttling", "gc-pauses"]
@@ -42,63 +41,86 @@ def pool(thread: str) -> str:
     return re.sub(r"\d+", "N", thread or "?")
 
 
-def frame_name(frame: dict) -> str:
-    method = frame.get("method", {})
-    owner = str(method.get("type", {}).get("name", "?")).replace("/", ".")
-    return f"{owner}.{method.get('name', '?')}"
+def frame_name(line: str) -> str:
+    """`com.example.Type.method(String, int) line: 12`, or without the line, -> `com.example.Type.method`."""
+    return line.split("(", 1)[0].strip()
 
 
-def first_ours(frames: list[dict]) -> str:
-    for frame in frames:
-        name = frame_name(frame)
+def first_ours(frames: list[str]) -> str:
+    for name in frames:
         if name.startswith(OURS):
             return name[len(OURS):]
     return "(none of ours)"
 
 
-def duration_ms(value) -> float:
-    """jfr print --json writes durations as ISO-8601 (PT0.0215S) or as nanoseconds."""
-    if isinstance(value, (int, float)):
-        return value / 1e6
-    match = re.fullmatch(r"PT(?:(\d+)H)?(?:(\d+)M)?(?:([\d.]+)S)?", str(value))
-    if not match:
-        return 0.0
-    hours, minutes, seconds = (float(group) if group else 0.0 for group in match.groups())
-    return (hours * 3600 + minutes * 60 + seconds) * 1000
+def duration_ms(text: str) -> float:
+    """jfr print's durations: `21.5 ms`, `1.02 s`, `350 us`, `1 m 0 s`."""
+    units = {"ns": 1e-6, "us": 1e-3, "ms": 1.0, "s": 1000.0, "m": 60000.0, "min": 60000.0, "h": 3600000.0}
+    return sum(float(value) * units[unit] for value, unit in re.findall(r"([\d.]+)\s*(ns|us|ms|min|m|s|h)\b", text))
+
+
+def thread_name(text: str) -> str:
+    match = re.search(r'"([^"]*)"', text)
+    return match.group(1) if match else "?"
+
+
+def events(out: Path, recording: str):
+    """Each event of jfr print's text output as (type, thread, duration ms, frames), read as jfr writes it: a
+    recording's JSON can run to gigabytes, more than a runner can hold beside the stack. The text leaves out frames of
+    hidden classes (lambda forms), so a hottest leaf can name the frame below one; the counts and times are the same."""
+    kinds = "jdk.ExecutionSample,jdk.ThreadPark,jdk.JavaMonitorEnter,jdk.SocketRead"
+    with jdk_stream(out, "jfr", "print", "--stack-depth", "48", "--events", kinds, f"/data/{recording}") as lines:
+        kind = thread = None
+        ms = 0.0
+        frames: list[str] = []
+        in_stack = False
+        for raw in lines:
+            line = raw.strip()
+            if re.fullmatch(r"jdk\.\w+ \{", line):
+                kind, thread, ms, frames, in_stack = line.split()[0], "?", 0.0, [], False
+            elif kind is None:
+                continue
+            elif line == "}" and not in_stack:
+                yield kind, thread, ms, frames
+                kind = None
+            elif in_stack:
+                if line == "]":
+                    in_stack = False
+                elif line != "...":
+                    frames.append(frame_name(line))
+            elif line.startswith("stackTrace = ["):
+                in_stack = True
+            elif line.startswith(("sampledThread =", "eventThread =")):
+                thread = thread_name(line)
+            elif line.startswith("duration ="):
+                ms = duration_ms(line.split("=", 1)[1])
 
 
 def pools(out: Path, recording: str) -> str:
-    events = "jdk.ExecutionSample,jdk.ThreadPark,jdk.JavaMonitorEnter,jdk.SocketRead"
-    raw = jdk_tool(out, "jfr", "print", "--json", "--stack-depth", "48", "--events", events, f"/data/{recording}")
-    data = json.loads(raw)["recording"]["events"]
     samples: Counter = Counter()
     samples_at: dict[str, Counter] = defaultdict(Counter)
     leaves: dict[str, Counter] = defaultdict(Counter)
-    waits: dict[str, Counter] = defaultdict(Counter)  # (pool, kind) -> first-ours -> ms
+    waits: dict[str, Counter] = defaultdict(Counter)  # "pool, kind" -> first-ours -> ms
     waited: Counter = Counter()
-    for event in data:
-        values = event["values"]
-        frames = (values.get("stackTrace") or {}).get("frames") or []
-        if event["type"] == "jdk.ExecutionSample":
-            thread = pool((values.get("sampledThread") or {}).get("javaName"))
-            samples[thread] += 1
-            samples_at[thread][first_ours(frames)] += 1
+    for kind, thread, ms, frames in events(out, recording):
+        group = pool(thread)
+        if kind == "jdk.ExecutionSample":
+            samples[group] += 1
+            samples_at[group][first_ours(frames)] += 1
             if frames:
-                leaves[thread][frame_name(frames[0])] += 1
+                leaves[group][frames[0]] += 1
         else:
-            thread = pool((values.get("eventThread") or {}).get("javaName"))
-            kind = {"jdk.ThreadPark": "parked", "jdk.JavaMonitorEnter": "monitor",
-                    "jdk.SocketRead": "socket read"}[event["type"]]
-            ms = duration_ms(values.get("duration"))
-            waits[f"{thread}, {kind}"][first_ours(frames)] += ms
-            waited[f"{thread}, {kind}"] += ms
+            key = f"{group}, " + {"jdk.ThreadPark": "parked", "jdk.JavaMonitorEnter": "monitor",
+                                  "jdk.SocketRead": "socket read"}[kind]
+            waits[key][first_ours(frames)] += ms
+            waited[key] += ms
     total = sum(samples.values()) or 1
     lines = ["### Execution samples by pool", "", "| Pool | Samples | Share | Where in our code (top 3) | Hottest leaf |",
              "| --- | ---: | ---: | --- | --- |"]
-    for thread, count in samples.most_common(TOP):
-        where = "; ".join(f"{site} {n}" for site, n in samples_at[thread].most_common(3))
-        leaf = leaves[thread].most_common(1)[0][0] if leaves[thread] else ""
-        lines.append(f"| {thread} | {count} | {100 * count / total:.1f} % | {where} | {leaf} |")
+    for group, count in samples.most_common(TOP):
+        where = "; ".join(f"{site} {n}" for site, n in samples_at[group].most_common(3))
+        leaf = leaves[group].most_common(1)[0][0] if leaves[group] else ""
+        lines.append(f"| {group} | {count} | {100 * count / total:.1f} % | {where} | {leaf} |")
     lines += ["", "### Waiting over 20 ms, by pool and kind", "",
               "| Pool, kind | Total s | Where in our code (top 3, s) |", "| --- | ---: | --- |"]
     for key, ms in waited.most_common(TOP):

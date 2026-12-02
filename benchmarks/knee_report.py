@@ -22,6 +22,18 @@ def metric(data: dict, name: str, field: str, default: float = 0.0) -> float:
     return float(data["metrics"].get(name, {}).get("values", {}).get(field, default))
 
 
+def failed_by_status(data: dict) -> dict[str, int]:
+    """bookings_failed_<status> counters from booking_knee.js, and the 503s the gateway's pool refused."""
+    counts = {}
+    for name, values in data["metrics"].items():
+        if name.startswith("bookings_failed_") and values.get("values", {}).get("count"):
+            counts[name.removeprefix("bookings_failed_")] = int(values["values"]["count"])
+    busy = int(metric(data, "bookings_refused_upstream_busy", "count"))
+    if busy:
+        counts["upstream-busy"] = busy
+    return counts
+
+
 def main() -> None:
     directory = Path(sys.argv[1])
     rows = []
@@ -42,7 +54,8 @@ def main() -> None:
                      "p50": round(metric(data, "booking_duration", "med"), 1), "p95": round(p95, 1),
                      "p99": round(metric(data, "booking_duration", "p(99)"), 1),
                      "waiting_for_payment": waiting, "drained_seconds": drain["seconds"] if drain else None,
-                     "drained": drain["drained"] if drain else None, "keeps_up": keeps_up})
+                     "drained": drain["drained"] if drain else None, "keeps_up": keeps_up,
+                     "failed_by_status": failed_by_status(data)})
     print("| Offered /s | Accepted | Failed | Dropped by k6 | p50 ms | p95 ms | p99 ms | Waiting for payment at the end "
           "| Paid up in s | Keeps up |")
     print("| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |")
@@ -52,6 +65,13 @@ def main() -> None:
         waiting = "not measured" if r["waiting_for_payment"] is None else r["waiting_for_payment"]
         print(f"| {r['rate']} | {r['accepted']} | {r['failed']} | {r['dropped']} | {r['p50']} | {r['p95']} | "
               f"{r['p99']} | {waiting} | {paid} | {'yes' if r['keeps_up'] else 'no'} |")
+    failures = [r for r in rows if r["failed_by_status"]]
+    if failures:
+        print()
+        print("Failed bookings by status (0: no response; upstream-busy: refused by the gateway's pool, ADR 0049):")
+        print()
+        for r in failures:
+            print(f"- {r['rate']}/s: " + ", ".join(f"{status} {count}" for status, count in r["failed_by_status"].items()))
     kept = [r["rate"] for r in rows if r["keeps_up"]]
     missed = [r["rate"] for r in rows if not r["keeps_up"]]
     print()

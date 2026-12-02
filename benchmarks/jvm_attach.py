@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import re
 import subprocess
+from contextlib import contextmanager
 from pathlib import Path
 
 REPOSITORY = Path(__file__).resolve().parent.parent
@@ -55,3 +56,18 @@ def jdk_tool(mount: Path, *command: str, timeout: int = 600) -> str:
     if result.returncode != 0:
         raise RuntimeError(f"{' '.join(command)}: {(result.stdout + result.stderr).strip()[-500:]}")
     return result.stdout
+
+
+@contextmanager
+def jdk_stream(mount: Path, *command: str):
+    """A JDK tool's output line by line, for output too large to hold (jfr print of a whole recording)."""
+    process = subprocess.Popen(["docker", "run", "--rm", "--network", "none", "-v", f"{mount.resolve()}:/data",
+                                "--entrypoint", command[0], JDK, *command[1:]],
+                               stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    try:
+        yield process.stdout
+    finally:
+        process.stdout.close()
+        stderr = process.stderr.read()
+        if process.wait() != 0:
+            raise RuntimeError(f"{' '.join(command)}: {stderr.strip()[-500:]}")
