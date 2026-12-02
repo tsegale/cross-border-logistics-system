@@ -58,7 +58,8 @@ last 10 minutes:
   notification-db both spiked at about minute 72 (to 179 and 120 MiB) and came back down within ten minutes.
 - **notification-service climbed throughout**, from 337 MiB at minute 12 to 384 MiB at the end, about 0.4 MiB a
   minute. Its committed heap peaked at 151 MiB of its 157 MiB maximum (35 % of 448), so heap growing to its maximum
-  accounts for most of the climb. Two hours cannot show whether it levels off at the maximum; a longer soak would.
+  accounts for most of the climb. [Run 46926267431](#run-46926267431-notification-services-live-heap) shows the
+  live data does not grow and why the committed heap does.
 - **Resident peaks** (cgroup anon plus shmem, `benchmarks/memory_peaks.py`): every JVM stayed under 90 % of its
   limit (notification-service 85 %, logistics 84 %, banking 75 %, gateway 64 %). Mailpit reached 90 % of its 48 MiB
   holding the 36,000 emails the soak caused; it is the development inbox, not a production component.
@@ -72,8 +73,51 @@ last 10 minutes:
 
 Serial GC spent between 1.65 and 8.11 s in pauses over 7,400 s: at most 0.11 % of the time.
 
+## Run 46926267431: notification-service's live heap
+
+The same soak (5 bookings a second for 2 hours, the same runner model: Intel Xeon 6975P-C, 4 vCPUs, 15,701 MiB),
+36,000 bookings again, none failed. Besides it, `benchmarks/heap_live.py` took a class histogram of
+notification-service every 10 minutes (`jcmd GC.class_histogram` runs a full GC first, so its total is the live
+data) and the JVM logged every collection (`benchmarks/compose.soak.yml`).
+
+Heap after each full GC (the GC log; the forced ones are the histograms):
+
+| Seconds | Cause | Before MiB | After MiB | Committed MiB |
+| ---: | --- | ---: | ---: | ---: |
+| 2 to 8 | Metadata GC Threshold (3, startup) | 16 to 41 | 11 to 32 | 87 |
+| 31 | histogram | 53 | 40 | 98 |
+| 304 | CodeCache GC Threshold | 60 | 44 | 108 |
+| 632 to 1,833 | histogram (3) | 48 to 71 | 43 to 44 | 108 |
+| 2,433 to 7,350 | histogram (10) | 48 to 77 | 42 to 46 | 112 |
+
+- **The live data does not grow.** After the startup GCs it stays between 42 and 46 MiB for two hours, with no
+  trend: 44 MiB at minute 10, 43 at minute 120. The first histogram (31 s) held 42.8 MB of objects, the last
+  (122 minutes) 41.9 MB. Its total says 46.0 MB, but 4.0 MB of that is the GC's filler arrays
+  (`jdk.internal.vm.FillerElement`, the unused ends of retired allocation buffers), which are not objects;
+  `heap_live.py` now subtracts them.
+- **What grew between the two histograms is bounded.** Micrometer's `Meter$Id` went from 1,037 to 2,065,
+  `ImmutableTag` from 1,918 to 5,496 and Kafka's `SampledStat$Sample` from 1,068 to 2,074. The counts are the same
+  at minute 17 of a shorter run (46921713547) as at minute 122 here, and Kafka's metrics (`KafkaMetric`, 1,934, and
+  `Sensor`, 674) did not change at all: each Kafka stat fills its second sample window, and meters are registered
+  on their first use. java.lang.reflect objects fell (`Method` from 18,416 to 5,090) as startup's reflection data
+  was released.
+- **Why the container's memory rises.** Without a full GC, Serial GC grows the old generation to hold what young
+  collections promote rather than collect it: the committed heap climbs towards its maximum (157 MiB, 35 % of 448),
+  and the old generation fills with dead objects that only a full GC would find. In run 46553004013 no full GC ran
+  after startup and the committed heap reached 151 MiB, which is the 0.4 MiB a minute; it stops at the maximum,
+  and ADR 0029 sizes notification-service with the whole maximum heap in it. Here, each histogram's full GC
+  compacted the old generation, the committed heap stopped at 112 MiB by minute 40, and Docker's usage went from
+  335 MiB at minute 8 to 344 MiB at the end. Resident peak 340 MiB, 76 % of the limit (85 % in run 46553004013).
+
+Nothing to fix: no leak, and the rise is the heap growing to the size it was given.
+
 ## Reproduce
 
-    docker compose -f docker-compose.yml -f benchmarks/compose.bench.yml up -d --wait
+    docker compose -f docker-compose.yml -f benchmarks/compose.bench.yml -f benchmarks/compose.soak.yml up -d --wait
     python benchmarks/memory_peaks.py --stop-file memory.stop --json memory-peaks.json > memory-peaks.md &
+    python benchmarks/heap_live.py --service notification-service --out heap --stop-file heap.stop &
     python benchmarks/soak.py --rate 5 --hours 2 --json soak.json
+    touch memory.stop heap.stop
+
+`benchmarks/compose.soak.yml` adds notification-service's GC log. Without it, `heap_live.py` still takes the
+histograms; it only has no GC log to copy.

@@ -30,6 +30,7 @@ from jvm_attach import container, in_namespace  # noqa: E402
 TOP = 25
 ROW = re.compile(r"^\s*\d+:\s+(\d+)\s+(\d+)\s+(\S+)")
 TOTAL = re.compile(r"^Total\s+(\d+)\s+(\d+)")
+FILLERS = {"[Ljdk.internal.vm.FillerElement;", "jdk.internal.vm.FillerObject"}
 
 
 def histogram(target: str) -> tuple[str, dict]:
@@ -43,7 +44,11 @@ def histogram(target: str) -> tuple[str, dict]:
             total = {"instances": int(tot.group(1)), "bytes": int(tot.group(2))}
     if total is None:
         raise RuntimeError(f"no Total line in the histogram: {text[-300:]}")
-    return text, {"live_bytes": total["bytes"], "live_instances": total["instances"], "top": classes[:TOP]}
+    # The GC fills the unused ends of retired allocation buffers with filler arrays, which the histogram counts as
+    # objects: they are not live data.
+    filler = sum(row["bytes"] for row in classes if row["class"] in FILLERS)
+    return text, {"live_bytes": total["bytes"] - filler, "filler_bytes": filler,
+                  "live_instances": total["instances"], "top": classes[:TOP]}
 
 
 def main() -> None:
