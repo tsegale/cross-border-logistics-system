@@ -43,6 +43,11 @@ handshakes, so logistics slowed further, and every connection and waiting reques
   service is closing (a POST is not retried at the edge, ADR 0015).
 - **Pool metrics on** (`reactor.netty.connection.provider.*`): active, idle and pending connections per service.
 
+## Measured
+Run 46968948937, three runners of the same model as the failing runs (AMD EPYC 9V74): the knee unchanged at 96 a
+second in all three, and at 192/s the gateway stayed up, refusing 5,994 to 12,690 bookings with 503
+`upstream-busy` (every failed booking), heap peak 128 to 132 MiB of 179 (docs/benchmarks/knee.md).
+
 ## Consequences
 - Overload at the edge becomes fast 503s with a Retry-After instead of a growing pile of connections, handshakes and
   heap. What the stack can do, it still does: the pool is far larger than the concurrency it needs below the knee.

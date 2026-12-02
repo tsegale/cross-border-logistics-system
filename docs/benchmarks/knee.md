@@ -12,6 +12,61 @@ accounts in turn. The booking budget is raised for the run (`benchmarks/compose.
 - payment kept pace: when the rate ends, at most five seconds of its bookings are still waiting for payment. After
   each rate the stack drains (`benchmarks/drain.py`), so the next starts from an empty backlog.
 
+## Three runs on one model, and what tops out payment (Phase 8)
+
+The knee repeated three times in parallel, each on its own runner (`knee_runs=3`), all three on the same model:
+AMD EPYC 9V74, 4 vCPUs, 15,983 MiB. Run 46968948937, with the gateway's bounded upstream pool (ADR 0049):
+
+| Run | 96/s p95 ms | 96/s kept up | 128/s p95 ms | Waiting for payment after 128/s | Paid a second at 128/s | Knee |
+| ---: | ---: | --- | ---: | ---: | ---: | ---: |
+| 1 | 115.9 | yes | 171.5 | 4,591 | 89.7 | 96 |
+| 2 | 83.5 | yes | 219.6 | 3,584 | 98.1 | 96 |
+| 3 | 179.7 | yes | 170.0 | 4,793 | 88.1 | 96 |
+
+- **The knee is 96 bookings a second on this model, in all three runs**: median 96, no spread at the rates the
+  workflow offers (96, then 128). The finer measure is how fast payment went at 128/s, from the backlog left when
+  the rate ended: median 89.7 a second, from 88.1 to 98.1. At 128/s every booking was still accepted within the SLO;
+  payment is what falls behind.
+- **This model is slower than the Intel Xeon 6975P-C** of run 46585661050 (knee 128), so compare knees only within
+  one model. The workflow writes the model into each artifact's `runner.txt`.
+- **Before the bounded pool** (run 46926926898, the same model): the same knee in all three runs, payment at 128/s
+  119.3, 90.5 and 112.9 a second. At 192/s the gateway ran out of heap in all three (ADR 0049).
+- **At 192/s the gateway now refuses what it cannot pass on**: 12,690, 5,994 and 8,126 bookings got 503
+  `upstream-busy` after its 1 s acquire timeout (every failure was that 503, none a 504 or a dropped connection), and
+  the gateway's heap peaked at 128 to 132 MiB of 179. Run 46955121665's first runner was an Intel Xeon 6975P-C and
+  failed bookings from 64/s (10, then 397 at 96/s), but the k6 script did not yet count failures by status, and its
+  two other runners were lost ("The hosted runner lost communication with the server", most likely the profiler
+  parsing 1.4 GB of JFR JSON, since streamed). Those failures are unexplained; the next run on that model will say.
+
+### Where payment's time goes at 192/s
+
+JFR in logistics-service and banking-service for 115 s of 192/s (`benchmarks/profile_jvm.py`; settings `default`:
+samples every 20 ms, waits over 20 ms), in each run. Run 2:
+
+| Threads | Waiting on | Thread-seconds |
+| --- | --- | ---: |
+| logistics request threads (bookings) | a database connection (`HikariPool`, 32 connections) | 1,264 |
+| logistics request threads | the log appender's lock (Logback, console) | 361 |
+| payment relay (8 threads) | banking's answer | 210 |
+| payment relay | idle between waves and rounds | 176 |
+| payment relay | a database connection | 136 |
+
+- **The runner's CPU is the ceiling.** The containers averaged 338 to 357 % of the 4 vCPUs during 192/s, and k6
+  runs on the same machine. logistics-service took 1.2 to 1.5 vCPUs, 86 to 88 % of its samples in request threads
+  accepting bookings; the payment relay's threads took 4 to 6 %. logistics-db averaged about 50 % of a vCPU and
+  banking-service about 50 %: neither is saturated, and banking's request threads mostly wait for work.
+- **Bookings and payments share logistics' 32 database connections**, and on a CPU-bound host bookings win: the
+  relay's scheduler waited in `PaymentCommandRelay.round` 110 of the 115 s (rounds back to back), and its threads
+  waited for a connection about two thirds as long as for banking's answer.
+- **Recorded, not changed.** The cheap changes the profile points at make threads wait less, not the host faster:
+  a relay batch that is a multiple of its 8 threads (20 now leaves a wave half empty, part of the 176 s idle), an
+  asynchronous log appender (the 361 s), a database pool for the relay apart from the requests'. On 4 shared vCPUs
+  each would move CPU from accepting bookings to paying them, which shows as a different split of the same
+  ceiling. Where it matters in production is a bigger host per service, measured by the same knee.
+- Before the bounded pool, 41 % of logistics' request-thread CPU went to TLS handshakes with the gateway
+  (ADR 0049); with connections reused, the request threads' waits on the shared `SecureRandom` (TLS, UUIDv7 ids,
+  Hibernate's) fell from 1,182 s in the first run before the change to 45 s in run 2 after it.
+
 ## Run 46585661050
 
 GitHub-hosted runner: Intel Xeon 6975P-C, 4 vCPUs, 15,701 MiB, shared by every container and k6.
@@ -76,6 +131,8 @@ difference between 256 a second accepted and 128 a second accepted and paid, on 
 
     docker compose -f docker-compose.yml -f benchmarks/compose.bench.yml up -d --wait
     k6 run -e RATE=128 -e DURATION=2m -e SUMMARY_FILE=out/knee-128.json benchmarks/k6/booking_knee.js
+    # optional, beside one rate: JFR in the services and docker stats
+    python benchmarks/profile_jvm.py --out out/profile-192 --seconds 115 logistics-service banking-service
     python benchmarks/drain.py --json out/drain-128.json
     python benchmarks/knee_report.py out
 
