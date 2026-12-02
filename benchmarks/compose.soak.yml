@@ -1,0 +1,7 @@
+# The soak's additions (resilience.yml, suite soak): notification-service logs every garbage collection, with the heap
+# before and after, to its tmpfs, where benchmarks/heap_live.py reads it at the end. JAVA_TOOL_OPTIONS adds to the
+# JVM's options without repeating JAVA_OPTS. Info level: one line per collection, a few hundred KB over two hours.
+services:
+  notification-service:
+    environment:
+      JAVA_TOOL_OPTIONS: -Xlog:gc:file=/tmp/gc.log:time,uptime
