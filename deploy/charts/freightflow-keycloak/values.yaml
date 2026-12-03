@@ -1,0 +1,28 @@
+name: keycloak
+# infra/keycloak's image (an optimized build with the postgres driver and health enabled), by digest.
+image: ""
+instances: 2
+
+# The issuer the services check, and the URL tokens are minted for: the gateway's public address (ADR 0017).
+hostname: https://127.0.0.1:8080
+
+db:
+  host: keycloak-db
+  database: keycloak
+  # Root CA file for the JDBC connection (sslmode=verify-full): the internal CA on kind, the RDS bundle on AWS.
+  caSecret: keycloak-tls
+  caKey: ca.crt
+  usernameSecret: { name: keycloak-db-owner, key: username }
+  passwordSecret: { name: keycloak-db-owner, key: password }
+
+resources:
+  cpu: 500m
+  memory: 704Mi
+
+issuer: freightflow-internal
+topologySpread:
+  whenUnsatisfiable: DoNotSchedule
+
+# Where its database is, for the egress policy: the kind chart's pod, or RDS's subnets as ipBlocks on AWS.
+dbEgressTo:
+  - podSelector: { matchLabels: { app.kubernetes.io/name: keycloak-db } }

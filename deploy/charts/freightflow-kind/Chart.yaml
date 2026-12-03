@@ -1,0 +1,8 @@
+apiVersion: v2
+name: freightflow-kind
+description: >-
+  What AWS provides and kind does not, for the charts' test in CI (section 2): PostgreSQL for each database in place
+  of RDS, Redis in place of ElastiCache, and the partner simulator and Mailpit, each as compose runs it, with its
+  scripts from ConfigMaps the setup script makes from infra/ (deploy/kind/up.sh).
+type: application
+version: 0.1.0

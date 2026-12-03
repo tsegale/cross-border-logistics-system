@@ -1,0 +1,84 @@
+# Default deny for the namespace (section 2): every pod receives and sends nothing unless a policy of its own lets it.
+# The services' charts and the platform components below open exactly the flows the system uses.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny
+  annotations:
+    argocd.argoproj.io/sync-wave: "-10"
+spec:
+  podSelector: {}
+  policyTypes: ["Ingress", "Egress"]
+---
+# Kafka: the services and the collector reach the TLS listener; the brokers talk among themselves (Strimzi's own
+# policies cover its internal ports) and to DNS.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: kafka-clients
+spec:
+  podSelector:
+    matchLabels:
+      strimzi.io/cluster: {{ .Values.kafka.name }}
+      strimzi.io/kind: Kafka
+  policyTypes: ["Ingress"]
+  ingress:
+    - from:
+        - podSelector:
+            matchExpressions:
+              - key: app.kubernetes.io/name
+                operator: In
+                values: [banking-service, logistics-service, notification-service]
+      ports:
+        - { port: 9093, protocol: TCP }
+---
+# The services may reach the brokers (egress side of the policy above).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: services-to-kafka
+spec:
+  podSelector:
+    matchExpressions:
+      - key: app.kubernetes.io/name
+        operator: In
+        values: [banking-service, logistics-service, notification-service]
+  policyTypes: ["Egress"]
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              strimzi.io/cluster: {{ .Values.kafka.name }}
+              strimzi.io/kind: Kafka
+      ports:
+        - { port: 9093, protocol: TCP }
+---
+# Strimzi writes ingress policies for its own pods, not egress: the brokers reach each other and DNS, and the entity
+# operator reaches the Kubernetes API (its address differs per cluster, so by port).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: kafka-egress
+spec:
+  podSelector:
+    matchLabels:
+      strimzi.io/cluster: {{ .Values.kafka.name }}
+  policyTypes: ["Egress"]
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              strimzi.io/cluster: {{ .Values.kafka.name }}
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - { port: 53, protocol: UDP }
+        - { port: 53, protocol: TCP }
+    - ports:
+        - { port: 443, protocol: TCP }
+        - { port: 6443, protocol: TCP }

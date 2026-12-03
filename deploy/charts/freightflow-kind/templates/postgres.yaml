@@ -1,0 +1,130 @@
+{{- $root := . }}
+{{- range $db, $spec := .Values.databases }}
+{{- $name := printf "%s-db" $db }}
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: {{ $name }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-4"
+spec:
+  secretName: {{ $name }}-tls
+  commonName: {{ $name }}
+  dnsNames: [{{ $name }}, "{{ $name }}.{{ $root.Release.Namespace }}.svc", localhost]
+  duration: 24h
+  renewBefore: 8h
+  privateKey: { algorithm: ECDSA, size: 256, rotationPolicy: Always }
+  usages: ["server auth"]
+  issuerRef: { group: cert-manager.io, kind: ClusterIssuer, name: {{ $root.Values.issuer }} }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+spec:
+  selector: { app.kubernetes.io/name: {{ $name }} }
+  ports: [{ name: postgres, port: 5432, targetPort: 5432 }]
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ $name }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-3"
+spec:
+  serviceName: {{ $name }}
+  replicas: 1
+  selector:
+    matchLabels: { app.kubernetes.io/name: {{ $name }} }
+  template:
+    metadata:
+      labels: { app.kubernetes.io/name: {{ $name }}, app.kubernetes.io/part-of: freightflow }
+    spec:
+      # Postgres is never PID 1 (ADR 0048): the pod's pause process reaps what the postmaster does not.
+      shareProcessNamespace: true
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: 60
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 70
+        runAsGroup: 70
+        fsGroup: 70
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: postgres
+          image: {{ required "images.postgres" $root.Values.images.postgres }}
+          command: ["/bin/sh", "/etc/freightflow/postgres/start.sh"]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: ["ALL"] }
+          env:
+            - { name: POSTGRES_DB, value: {{ $db | quote }} }
+            - { name: POSTGRES_USER, value: postgres }
+            - { name: POSTGRES_SHARED_BUFFERS, value: {{ $spec.sharedBuffers | quote }} }
+            - { name: FREIGHTFLOW_DB_OWNER, value: {{ $spec.owner | quote }} }
+            - { name: FREIGHTFLOW_DB_OWNER_PASSWORD_FILE, value: /run/secrets/owner_password }
+            - { name: FREIGHTFLOW_DB_OWNER_MANAGES_ROLES, value: "true" }
+            - { name: PGDATA, value: /var/lib/postgresql/data/pgdata }
+          resources:
+            requests: { cpu: 100m, memory: {{ $spec.memory }} }
+            limits: { memory: {{ $spec.memory }} }
+          readinessProbe:
+            exec: { command: ["/bin/sh", "/etc/freightflow/postgres/healthcheck.sh"] }
+            periodSeconds: 5
+            timeoutSeconds: 5
+          startupProbe:
+            exec: { command: ["/bin/sh", "/etc/freightflow/postgres/healthcheck.sh"] }
+            periodSeconds: 3
+            failureThreshold: 60
+          volumeMounts:
+            - { name: data, mountPath: /var/lib/postgresql/data }
+            - { name: scripts, mountPath: /etc/freightflow/postgres, readOnly: true }
+            - { name: tls, mountPath: /tls, readOnly: true }
+            - { name: secrets, mountPath: /run/secrets, readOnly: true }
+            - { name: run, mountPath: /var/run/postgresql }
+            - { name: tlscopy, mountPath: /var/lib/postgresql/tls }
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        - name: scripts
+          configMap: { name: postgres-scripts }
+        - name: tls
+          secret:
+            secretName: {{ $name }}-tls
+            defaultMode: 0440
+            items: [{ key: tls.crt, path: cert.pem }, { key: tls.key, path: key.pem }, { key: ca.crt, path: ca.pem }]
+        - name: secrets
+          secret:
+            secretName: {{ $db }}-db-owner
+            items: [{ key: password, path: owner_password }]
+        - { name: run, emptyDir: { medium: Memory, sizeLimit: 1Mi } }
+        - { name: tlscopy, emptyDir: { medium: Memory, sizeLimit: 1Mi } }
+        - { name: tmp, emptyDir: { medium: Memory, sizeLimit: 64Mi } }
+  volumeClaimTemplates:
+    - metadata: { name: data }
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources: { requests: { storage: 2Gi } }
+---
+# Only its service (and that service's migrate Job, which carries the same name label) reaches it.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $name }}
+spec:
+  podSelector:
+    matchLabels: { app.kubernetes.io/name: {{ $name }} }
+  policyTypes: ["Ingress", "Egress"]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels: {{ toJson ($spec.clientLabels | default (dict "app.kubernetes.io/name" $spec.client)) }}
+      ports: [{ port: 5432, protocol: TCP }]
+  egress:
+    - to:
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: kube-system } }
+          podSelector: { matchLabels: { k8s-app: kube-dns } }
+      ports: [{ port: 53, protocol: UDP }, { port: 53, protocol: TCP }]
+{{- end }}

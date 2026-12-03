@@ -1,0 +1,112 @@
+{{- $ns := .Release.Namespace }}
+{{- $name := .Values.kafka.name }}
+# The brokers' listener certificate from the internal CA, so the services verify Kafka against the /tls/ca.pem they
+# already use for everything else (ADR 0039); Strimzi's own CA stays for the brokers among themselves.
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: {{ $name }}-kafka-listener
+  annotations:
+    argocd.argoproj.io/sync-wave: "-6"
+spec:
+  secretName: {{ $name }}-kafka-listener
+  commonName: {{ $name }}-kafka-bootstrap
+  dnsNames:
+    - {{ $name }}-kafka-bootstrap
+    - {{ $name }}-kafka-bootstrap.{{ $ns }}.svc
+    - {{ $name }}-kafka-bootstrap.{{ $ns }}.svc.cluster.local
+    - "*.{{ $name }}-kafka-brokers.{{ $ns }}.svc"
+    - "*.{{ $name }}-kafka-brokers.{{ $ns }}.svc.cluster.local"
+  duration: 24h
+  renewBefore: 8h
+  privateKey:
+    algorithm: ECDSA
+    size: 256
+    rotationPolicy: Always
+  usages: ["server auth"]
+  issuerRef:
+    group: cert-manager.io
+    kind: ClusterIssuer
+    name: freightflow-internal
+---
+# Three nodes, each controller and broker (KRaft, ADR 0003), one per zone.
+apiVersion: kafka.strimzi.io/v1
+kind: KafkaNodePool
+metadata:
+  name: dual-role
+  labels:
+    strimzi.io/cluster: {{ $name }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-5"
+spec:
+  replicas: {{ .Values.kafka.replicas }}
+  roles: [controller, broker]
+  storage:
+    type: jbod
+    volumes:
+      - id: 0
+        type: persistent-claim
+        size: {{ .Values.kafka.storage.size }}
+        {{- with .Values.kafka.storage.class }}
+        class: {{ . }}
+        {{- end }}
+        kraftMetadata: shared
+        deleteClaim: false
+  resources:
+    requests:
+      cpu: {{ .Values.kafka.resources.cpu }}
+      memory: {{ .Values.kafka.resources.memory }}
+    limits:
+      memory: {{ .Values.kafka.resources.memory }}
+  jvmOptions:
+    -Xms: {{ .Values.kafka.heap }}
+    -Xmx: {{ .Values.kafka.heap }}
+---
+apiVersion: kafka.strimzi.io/v1
+kind: Kafka
+metadata:
+  name: {{ $name }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-5"
+spec:
+  kafka:
+    version: {{ .Values.kafka.version }}
+    metadataVersion: {{ .Values.kafka.metadataVersion }}
+    rack:
+      topologyKey: {{ .Values.kafka.rackTopologyKey }}
+    # SCRAM-SHA-512 over TLS, as on the laptop (ADR 0022): the only listener the services use.
+    listeners:
+      - name: scram
+        port: 9093
+        type: internal
+        tls: true
+        authentication:
+          type: scram-sha-512
+        configuration:
+          brokerCertChainAndKey:
+            secretName: {{ $name }}-kafka-listener
+            certificate: tls.crt
+            key: tls.key
+    authorization:
+      type: simple
+    config:
+      # Topics are declared by their owners (EventTopics), never auto-created (ADR 0022).
+      auto.create.topics.enable: false
+      default.replication.factor: 3
+      min.insync.replicas: 2
+      offsets.topic.replication.factor: 3
+      transaction.state.log.replication.factor: 3
+      transaction.state.log.min.isr: 2
+    template:
+      pod:
+        topologySpreadConstraints:
+          - maxSkew: 1
+            topologyKey: topology.kubernetes.io/zone
+            whenUnsatisfiable: DoNotSchedule
+            labelSelector:
+              matchLabels:
+                strimzi.io/cluster: {{ $name }}
+                strimzi.io/kind: Kafka
+  # Users from infra/kafka/acls.conf (kafka-users.yaml); topics stay the services' own, so no topic operator.
+  entityOperator:
+    userOperator: {}

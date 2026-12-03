@@ -1,0 +1,138 @@
+{{- /* Redis, Mailpit and the partner simulator, as compose runs them. Each: a certificate under its compose name, a
+       Service, a hardened Deployment, and a policy admitting only its clients. */ -}}
+{{- $root := . }}
+{{- $apps := list
+  (dict "name" "redis" "image" .Values.images.redis "uid" 999 "gid" 1000 "port" 6379 "memory" "32Mi"
+        "command" (list "sh" "/etc/freightflow/redis/start.sh") "scripts" "redis-scripts" "mount" "/etc/freightflow/redis"
+        "clients" (list "api-gateway") "probe" (list "redis-cli" "-s" "/tmp/redis.sock" "ping") "env" (dict) "secret" "")
+  (dict "name" "mailpit" "image" .Values.images.mailpit "uid" 1000 "gid" 1000 "port" 1025 "memory" "48Mi"
+        "command" (list "/bin/sh" "/etc/freightflow/mailpit/start.sh") "scripts" "mailpit-scripts"
+        "mount" "/etc/freightflow/mailpit" "clients" (list "notification-service") "probe" (list "/mailpit" "readyz")
+        "env" (dict "MP_MAX_MESSAGES" "5000" "MP_UI_TLS_CERT" "/tls/cert.pem" "MP_UI_TLS_KEY" "/tls/key.pem")
+        "secret" "smtp:password:smtp_password")
+  (dict "name" "partner-simulator" "image" .Values.images.python "uid" 1000 "gid" 1000 "port" 8090 "memory" "48Mi"
+        "command" (list "python" "-I" "/app/simulator.py") "scripts" "partner-simulator-app" "mount" "/app"
+        "clients" (list "banking-service" "logistics-service")
+        "probe" (list "python" "-c" "import ssl, urllib.request; urllib.request.urlopen('https://localhost:8090/health', context=ssl.create_default_context(cafile='/tls/ca.pem'), timeout=3)")
+        "env" (dict "ECB_LAG_WORKING_DAYS" "0" "BON_FACTOR" "1.0016"
+                    "CARRIER_CALLBACK_URL" "https://api-gateway:8080/api/v1/dcsa/notifications/carrier-kalahari-freight"
+                    "CARRIER_SECRET_FILE" "/run/secrets/dcsa_carrier_secret")
+        "secret" "dcsa-carrier:secret:dcsa_carrier_secret") }}
+{{- range $apps }}
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: {{ .name }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-4"
+spec:
+  secretName: {{ .name }}-tls
+  commonName: {{ .name }}
+  dnsNames: [{{ .name }}, "{{ .name }}.{{ $root.Release.Namespace }}.svc", localhost]
+  ipAddresses: [127.0.0.1]
+  duration: 24h
+  renewBefore: 8h
+  privateKey: { algorithm: ECDSA, size: 256, rotationPolicy: Always }
+  usages: ["server auth"]
+  issuerRef: { group: cert-manager.io, kind: ClusterIssuer, name: {{ $root.Values.issuer }} }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ .name }}
+spec:
+  selector: { app.kubernetes.io/name: {{ .name }} }
+  ports: [{ name: main, port: {{ .port }}, targetPort: {{ .port }} }]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .name }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-3"
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app.kubernetes.io/name: {{ .name }} }
+  template:
+    metadata:
+      labels: { app.kubernetes.io/name: {{ .name }}, app.kubernetes.io/part-of: freightflow }
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: {{ .uid }}
+        runAsGroup: {{ .gid }}
+        fsGroup: {{ .gid }}
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: {{ .name }}
+          image: {{ .image }}
+          command: {{ toJson .command }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: ["ALL"] }
+          env:
+            {{- range $key, $value := .env }}
+            - { name: {{ $key }}, value: {{ $value | quote }} }
+            {{- end }}
+          resources:
+            requests: { cpu: 50m, memory: {{ .memory }} }
+            limits: { memory: {{ .memory }} }
+          readinessProbe:
+            exec: { command: {{ toJson .probe }} }
+            periodSeconds: 5
+            timeoutSeconds: 5
+          volumeMounts:
+            - { name: scripts, mountPath: {{ .mount }}, readOnly: true }
+            - { name: tls, mountPath: /tls, readOnly: true }
+            - { name: tmp, mountPath: /tmp }
+            {{- if .secret }}
+            - { name: secrets, mountPath: /run/secrets, readOnly: true }
+            {{- end }}
+      volumes:
+        - name: scripts
+          configMap: { name: {{ .scripts }} }
+        - name: tls
+          secret:
+            secretName: {{ .name }}-tls
+            defaultMode: 0440
+            items: [{ key: tls.crt, path: cert.pem }, { key: tls.key, path: key.pem }, { key: ca.crt, path: ca.pem }]
+        - { name: tmp, emptyDir: { medium: Memory, sizeLimit: 16Mi } }
+        {{- if .secret }}
+        {{- $parts := splitList ":" .secret }}
+        - name: secrets
+          secret:
+            secretName: {{ index $parts 0 }}
+            items: [{ key: {{ index $parts 1 }}, path: {{ index $parts 2 }} }]
+        {{- end }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ .name }}
+spec:
+  podSelector:
+    matchLabels: { app.kubernetes.io/name: {{ .name }} }
+  policyTypes: ["Ingress", "Egress"]
+  ingress:
+    - from:
+        {{- range .clients }}
+        - podSelector: { matchLabels: { app.kubernetes.io/name: {{ . }} } }
+        {{- end }}
+      ports: [{ port: {{ .port }}, protocol: TCP }]
+  egress:
+    - to:
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: kube-system } }
+          podSelector: { matchLabels: { k8s-app: kube-dns } }
+      ports: [{ port: 53, protocol: UDP }, { port: 53, protocol: TCP }]
+    {{- if eq .name "partner-simulator" }}
+    # The carrier's signed callbacks go to the gateway (ADR 0037).
+    - to:
+        - podSelector: { matchLabels: { app.kubernetes.io/name: api-gateway } }
+      ports: [{ port: 8080, protocol: TCP }]
+    {{- end }}
+{{- end }}

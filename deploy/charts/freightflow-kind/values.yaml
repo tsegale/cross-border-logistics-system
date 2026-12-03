@@ -1,0 +1,16 @@
+images:
+  # The images compose runs (docker-compose.yml), by digest; postgres is infra/postgres built by the kind script.
+  postgres: ""
+  redis: redis:8.12-alpine@sha256:5af80107c1eeecb484a2269b80a26d12bfa6521787da4663bd9f19f60a163483
+  mailpit: axllent/mailpit:v1.34.0@sha256:23a2ef85bc50853ab3093645d1d64679afd8887e89da5e48a88940c172591a4e
+  python: python:3.15.2-alpine@sha256:0f9552bb28711333da16915ec146f5e6bb44a7fdac9ced15dc17c2e0206346dd
+
+# One PostgreSQL per database (database per service), as compose's *-db containers.
+databases:
+  banking: { owner: banking, client: banking-service, memory: 192Mi, sharedBuffers: 48MB }
+  logistics: { owner: logistics, client: logistics-service, memory: 192Mi, sharedBuffers: 48MB }
+  notification: { owner: notification, client: notification-service, memory: 128Mi, sharedBuffers: 32MB }
+  # The Keycloak Operator labels its pods app=keycloak.
+  keycloak: { owner: keycloak, clientLabels: { app: keycloak }, memory: 128Mi, sharedBuffers: 32MB }
+
+issuer: freightflow-internal

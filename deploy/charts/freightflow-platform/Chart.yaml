@@ -1,0 +1,7 @@
+apiVersion: v2
+name: freightflow-platform
+description: >-
+  FreightFlow's own cluster resources, beside the operators that reconcile them (Phase 8, section 2): the internal CA
+  (cert-manager), Kafka and its users (Strimzi, ADR 0054), and the namespace's default-deny network policies.
+type: application
+version: 0.1.0

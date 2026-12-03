@@ -1,0 +1,41 @@
+# The cluster's internal CA (ADR 0058), cert-manager's replacement for the compose `ca` and `cert-agent`: a self-signed
+# issuer makes the root once, a CA issuer signs every service's 24 h certificate with it. The root's key never leaves
+# the cert-manager namespace's secret.
+apiVersion: cert-manager.io/v1
+kind: ClusterIssuer
+metadata:
+  name: freightflow-selfsigned
+  annotations:
+    argocd.argoproj.io/sync-wave: "-10"
+spec:
+  selfSigned: {}
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: freightflow-internal-ca
+  namespace: cert-manager
+  annotations:
+    argocd.argoproj.io/sync-wave: "-9"
+spec:
+  isCA: true
+  commonName: FreightFlow internal CA
+  secretName: freightflow-internal-ca
+  duration: {{ .Values.ca.duration }}
+  privateKey:
+    algorithm: ECDSA
+    size: 384
+  issuerRef:
+    group: cert-manager.io
+    kind: ClusterIssuer
+    name: freightflow-selfsigned
+---
+apiVersion: cert-manager.io/v1
+kind: ClusterIssuer
+metadata:
+  name: freightflow-internal
+  annotations:
+    argocd.argoproj.io/sync-wave: "-8"
+spec:
+  ca:
+    secretName: freightflow-internal-ca

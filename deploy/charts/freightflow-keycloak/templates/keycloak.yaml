@@ -1,0 +1,116 @@
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: {{ .Values.name }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+spec:
+  secretName: {{ .Values.name }}-tls
+  commonName: {{ .Values.name }}
+  dnsNames:
+    - {{ .Values.name }}
+    - {{ .Values.name }}-service
+    - {{ .Values.name }}-service.{{ .Release.Namespace }}.svc
+    - localhost
+  ipAddresses: [127.0.0.1]
+  duration: 24h
+  renewBefore: 8h
+  privateKey: { algorithm: ECDSA, size: 256, rotationPolicy: Always }
+  usages: ["server auth"]
+  issuerRef: { group: cert-manager.io, kind: ClusterIssuer, name: {{ .Values.issuer }} }
+---
+apiVersion: k8s.keycloak.org/v2beta1
+kind: Keycloak
+metadata:
+  name: {{ .Values.name }}
+spec:
+  instances: {{ .Values.instances }}
+  image: {{ required "image" .Values.image }}
+  startOptimized: true
+  db:
+    vendor: postgres
+    host: {{ .Values.db.host }}
+    database: {{ .Values.db.database }}
+    usernameSecret: {{ toJson .Values.db.usernameSecret }}
+    passwordSecret: {{ toJson .Values.db.passwordSecret }}
+  http:
+    httpEnabled: false
+    httpsPort: 8443
+    tlsSecret: {{ .Values.name }}-tls
+  hostname:
+    hostname: {{ .Values.hostname }}
+    backchannelDynamic: true
+  # Behind the gateway, which sets X-Forwarded-* (as compose's KC_PROXY_HEADERS).
+  proxy:
+    headers: xforwarded
+  ingress:
+    enabled: false
+  additionalOptions:
+    - name: db-url-properties
+      value: "?sslmode=verify-full&sslrootcert=/opt/freightflow/db-ca/ca.pem"
+  resources:
+    requests: { cpu: {{ .Values.resources.cpu }}, memory: {{ .Values.resources.memory }} }
+    limits: { memory: {{ .Values.resources.memory }} }
+  # One instance per zone: the loss of a pod or a zone leaves one serving with the shared caches (ADR 0059).
+  scheduling:
+    topologySpreadConstraints:
+      - maxSkew: 1
+        topologyKey: topology.kubernetes.io/zone
+        whenUnsatisfiable: {{ .Values.topologySpread.whenUnsatisfiable }}
+        labelSelector:
+          matchLabels: { app: keycloak, app.kubernetes.io/instance: {{ .Values.name }} }
+  # Hardened as compose's container: read-only root, writable data and tmp in memory, and the database's CA.
+  unsupported:
+    podTemplate:
+      spec:
+        securityContext:
+          runAsNonRoot: true
+          seccompProfile: { type: RuntimeDefault }
+        containers:
+          - securityContext:
+              allowPrivilegeEscalation: false
+              readOnlyRootFilesystem: true
+              capabilities: { drop: ["ALL"] }
+            volumeMounts:
+              - { name: data, mountPath: /opt/keycloak/data }
+              - { name: tmp, mountPath: /tmp }
+              - { name: db-ca, mountPath: /opt/freightflow/db-ca, readOnly: true }
+        volumes:
+          - { name: data, emptyDir: { medium: Memory, sizeLimit: 64Mi } }
+          - { name: tmp, emptyDir: { medium: Memory, sizeLimit: 64Mi } }
+          - name: db-ca
+            secret:
+              secretName: {{ .Values.db.caSecret }}
+              items: [{ key: {{ .Values.db.caKey }}, path: ca.pem }]
+---
+# The gateway and the services reach Keycloak on 8443; the instances reach each other for the clustered caches.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ .Values.name }}
+spec:
+  podSelector:
+    matchLabels: { app: keycloak }
+  policyTypes: ["Ingress", "Egress"]
+  ingress:
+    - from:
+        - podSelector:
+            matchExpressions:
+              - key: app.kubernetes.io/name
+                operator: In
+                values: [api-gateway, banking-service, logistics-service, notification-service]
+      ports: [{ port: 8443, protocol: TCP }]
+    - from:
+        - podSelector: { matchLabels: { app: keycloak } }
+  egress:
+    - to:
+        - podSelector: { matchLabels: { app: keycloak } }
+    - to:
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: kube-system } }
+          podSelector: { matchLabels: { k8s-app: kube-dns } }
+      ports: [{ port: 53, protocol: UDP }, { port: 53, protocol: TCP }]
+    # Its database: the kind chart's pod, or RDS's addresses in the private subnets (set per environment).
+    - to: {{ toJson .Values.dbEgressTo }}
+      ports: [{ port: 5432, protocol: TCP }]
+    # The operator's readiness checks and the API server, by port.
+    - ports: [{ port: 443, protocol: TCP }, { port: 6443, protocol: TCP }]

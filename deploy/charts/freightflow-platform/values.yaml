@@ -1,0 +1,21 @@
+# Environment files (deploy/environments/<env>/platform.yaml) override what differs between kind and AWS.
+
+kafka:
+  name: freightflow
+  # The laptop's broker version (docker-compose.yml), supported by Strimzi 1.3.1.
+  version: 4.3.1
+  metadataVersion: 4.3-IV0
+  replicas: 3
+  storage:
+    size: 20Gi
+    class: ""
+  resources:
+    cpu: 500m
+    memory: 2Gi
+  heap: 1g
+  # Spread over zones, replicas placed one per zone (ADR 0054); kind's nodes carry the same label.
+  rackTopologyKey: topology.kubernetes.io/zone
+
+ca:
+  # The internal CA's own lifetime; the certificates it issues last 24 h (the services' charts).
+  duration: 87600h

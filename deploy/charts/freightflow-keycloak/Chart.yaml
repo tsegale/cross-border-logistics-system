@@ -1,0 +1,7 @@
+apiVersion: v2
+name: freightflow-keycloak
+description: >-
+  Keycloak through the Keycloak Operator (ADR 0059): two instances spread over zones with their caches clustered, the
+  realm imported from infra/keycloak/realm, its database PostgreSQL (RDS on AWS, the kind chart's on kind).
+type: application
+version: 0.1.0
