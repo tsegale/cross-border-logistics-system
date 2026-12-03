@@ -366,6 +366,25 @@ jobs:
           for _ in $(seq 1 30); do curl -sk -o /dev/null https://127.0.0.1:8080 && break; sleep 1; done
           ./scripts/seed_demo.sh
           ./scripts/smoke_test.sh
+      - name: Collect the cluster's state when anything failed
+        if: failure()
+        run: |
+          mkdir -p kind-state
+          kubectl get pods -A -o wide > kind-state/pods.txt 2>&1 || true
+          kubectl -n freightflow get events --sort-by=.lastTimestamp > kind-state/events.txt 2>&1 || true
+          kubectl -n freightflow get kafka freightflow -o yaml > kind-state/kafka.yaml 2>&1 || true
+          for pod in $(kubectl -n freightflow get pods -o name 2> /dev/null); do
+            name="${pod#pod/}"
+            kubectl -n freightflow describe "$pod" > "kind-state/${name}.describe.txt" 2>&1 || true
+            kubectl -n freightflow logs "$pod" --all-containers > "kind-state/${name}.log" 2>&1 || true
+            kubectl -n freightflow logs "$pod" --all-containers --previous > "kind-state/${name}.previous.log" 2>&1 || true
+          done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: failure()
+        with:
+          name: kind-state-${{ github.run_id }}
+          path: kind-state/
+          retention-days: 7
       - name: What ran, and why anything did not
         if: always()
         run: |

@@ -74,6 +74,14 @@ spec:
     metadataVersion: {{ .Values.kafka.metadataVersion }}
     rack:
       topologyKey: {{ .Values.kafka.rackTopologyKey }}
+    # A first start of three KRaft nodes forms the quorum before any is live; probes that kill a node sooner restart
+    # the election on a loaded host (the kind runner), so they wait (values: kafka.probes).
+    livenessProbe:
+      initialDelaySeconds: {{ .Values.kafka.probes.initialDelaySeconds }}
+      timeoutSeconds: {{ .Values.kafka.probes.timeoutSeconds }}
+    readinessProbe:
+      initialDelaySeconds: {{ .Values.kafka.probes.initialDelaySeconds }}
+      timeoutSeconds: {{ .Values.kafka.probes.timeoutSeconds }}
     # SCRAM-SHA-512 over TLS, as on the laptop (ADR 0022): the only listener the services use.
     listeners:
       - name: scram

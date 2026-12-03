@@ -15,6 +15,9 @@ kafka:
   heap: 1g
   # Spread over zones, replicas placed one per zone (ADR 0054); kind's nodes carry the same label.
   rackTopologyKey: topology.kubernetes.io/zone
+  probes:
+    initialDelaySeconds: 60
+    timeoutSeconds: 10
 
 ca:
   # The internal CA's own lifetime; the certificates it issues last 24 h (the services' charts).

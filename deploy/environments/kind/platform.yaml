@@ -7,3 +7,6 @@ kafka:
     cpu: 200m
     memory: 768Mi
   heap: 384m
+  probes:
+    initialDelaySeconds: 180
+    timeoutSeconds: 15
