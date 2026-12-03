@@ -9,7 +9,7 @@ RUN ["/opt/keycloak/bin/kc.sh", "build"]
 
 # The healthcheck's HTTPS client (HealthCheck.java): the image's JRE has no compiler, so it is compiled here, for the
 # image's Java 21, and only the class file is copied.
-FROM maven:3.10.2-eclipse-temurin-21@sha256:451c216d03f7cb0a0a26f61bb037fe24dcebaf6aa4e3168789911619ff9aaea0 AS healthcheck
+FROM maven:3.10.2-eclipse-temurin-21@sha256:cb4a3b073836d89b4d9d5589abac7d3d4bf1fc68fb748a8aae5c5b31ae877f9c AS healthcheck
 COPY HealthCheck.java /src/
 RUN ["javac", "--release", "21", "-d", "/out", "/src/HealthCheck.java"]
 
