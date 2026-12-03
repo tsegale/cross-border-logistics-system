@@ -373,6 +373,8 @@ jobs:
           kubectl get pods -A -o wide || true
           kubectl -n freightflow get events --sort-by=.lastTimestamp | tail -60 || true
           kubectl -n freightflow get networkpolicy -o wide || true
+          kubectl -n freightflow get networkpolicy freightflow-network-policy-kafka -o yaml | sed -n '/^spec:/,$p' || true
+          kubectl -n freightflow get pods -l strimzi.io/kind=Kafka --show-labels || true
           kubectl -n freightflow get kafka,kafkanodepool,kafkauser -o yaml | grep -A12 "^  status:" | head -80 || true
           for pod in $(kubectl -n freightflow get pods -l strimzi.io/kind=Kafka -o name 2> /dev/null); do
             echo "::group::${pod}, previous run, warnings and errors"
