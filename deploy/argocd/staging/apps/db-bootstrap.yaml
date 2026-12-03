@@ -1,0 +1,24 @@
+# Each RDS database's owner role, before any migration.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: db-bootstrap
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "-5"
+  finalizers: [resources-finalizer.argocd.argoproj.io]
+spec:
+  project: freightflow
+  destination: { server: https://kubernetes.default.svc, namespace: freightflow }
+  source:
+    repoURL: https://github.com/tsegale/cross-border-logistics-system.git
+    targetRevision: main
+    path: deploy/charts/freightflow-db-bootstrap
+    helm:
+      valueFiles:
+        - ../../environments/staging/aws.yaml
+        - ../../environments/staging/network.yaml
+  syncPolicy:
+    automated: { prune: true, selfHeal: true }
+    syncOptions: [CreateNamespace=true, ServerSideApply=true]
+    retry: { limit: 5, backoff: { duration: 10s, factor: 2, maxDuration: 3m } }

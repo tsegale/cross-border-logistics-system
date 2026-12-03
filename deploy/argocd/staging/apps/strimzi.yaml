@@ -1,0 +1,25 @@
+# Strimzi 1.3.1: Kafka and its users (ADR 0054), pods made under the restricted profile.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: strimzi
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "-20"
+  finalizers: [resources-finalizer.argocd.argoproj.io]
+spec:
+  project: freightflow
+  destination: { server: https://kubernetes.default.svc, namespace: strimzi }
+  source:
+    repoURL: quay.io/strimzi-helm
+    chart: strimzi-kafka-operator
+    targetRevision: 1.3.1
+    helm:
+      valuesObject:
+        watchNamespaces: [freightflow]
+        extraEnvs:
+          - { name: STRIMZI_POD_SECURITY_PROVIDER_CLASS, value: restricted }
+  syncPolicy:
+    automated: { prune: true, selfHeal: true }
+    syncOptions: [CreateNamespace=true, ServerSideApply=true]
+    retry: { limit: 5, backoff: { duration: 10s, factor: 2, maxDuration: 3m } }

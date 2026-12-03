@@ -1,0 +1,73 @@
+# Argo CD (chart argo-cd 10.20.4, Argo CD v3.6.4, tested on Kubernetes 1.34 to 1.37), ADR 0060. Installed once by hand
+# (docs/deployment.md), then managed by itself: deploy/argocd/staging/apps/argo-cd.yaml syncs this file.
+global:
+  # Every component's own NetworkPolicy; the UI and API are reached through kubectl port-forward only.
+  networkPolicy:
+    create: true
+    defaultDenyIngress: true
+
+configs:
+  params:
+    # TLS on the API server's own port, with the certificate the chart generates; reached by port-forward.
+    server.insecure: false
+  cm:
+    # No users but the initial admin until SSO through the realm is wired (section 6, docs/deployment.md).
+    admin.enabled: true
+    exec.enabled: false
+    # Sync waves across Applications (the app-of-apps in deploy/argocd/staging): an Application is healthy only when
+    # what it deploys is, so the services wait for Kafka, Keycloak and their databases. Argo CD's documented check.
+    resource.customizations.health.argoproj.io_Application: |
+      hs = {}
+      hs.status = "Progressing"
+      hs.message = ""
+      if obj.status ~= nil then
+        if obj.status.health ~= nil then
+          hs.status = obj.status.health.status
+          if obj.status.health.message ~= nil then
+            hs.message = obj.status.health.message
+          end
+        end
+      end
+      return hs
+  # Where the charts come from: this repository, and the operators' published charts. None needs a credential.
+  repositories:
+    freightflow:
+      url: https://github.com/tsegale/cross-border-logistics-system.git
+      type: git
+    keycloak-k8s-resources:
+      url: https://github.com/keycloak/keycloak-k8s-resources.git
+      type: git
+    jetstack:
+      url: quay.io/jetstack/charts
+      type: helm
+      enableOCI: "true"
+    strimzi:
+      url: quay.io/strimzi-helm
+      type: helm
+      enableOCI: "true"
+    external-secrets:
+      url: https://charts.external-secrets.io
+      type: helm
+    argo:
+      url: https://argoproj.github.io/argo-helm
+      type: helm
+
+# Single sign-on comes later; notifications are not used.
+dex:
+  enabled: false
+notifications:
+  enabled: false
+
+# Two of each stateless part, spread over zones; one application controller (sharding needs more clusters than one).
+server:
+  replicas: 2
+  pdb:
+    enabled: true
+    minAvailable: 1
+repoServer:
+  replicas: 2
+  pdb:
+    enabled: true
+    minAvailable: 1
+applicationSet:
+  replicas: 2

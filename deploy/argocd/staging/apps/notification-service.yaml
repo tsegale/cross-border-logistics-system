@@ -1,0 +1,24 @@
+# notification-service: its migrate Job first (a Sync hook), then a rolling update.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: notification-service
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "0"
+  finalizers: [resources-finalizer.argocd.argoproj.io]
+spec:
+  project: freightflow
+  destination: { server: https://kubernetes.default.svc, namespace: freightflow }
+  source:
+    repoURL: https://github.com/tsegale/cross-border-logistics-system.git
+    targetRevision: main
+    path: deploy/charts/notification-service
+    helm:
+      valueFiles:
+        - ../../environments/staging/aws.yaml
+        - ../../environments/staging/notification-service.yaml
+  syncPolicy:
+    automated: { prune: true, selfHeal: true }
+    syncOptions: [CreateNamespace=true, ServerSideApply=true]
+    retry: { limit: 5, backoff: { duration: 10s, factor: 2, maxDuration: 3m } }

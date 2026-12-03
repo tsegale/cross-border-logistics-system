@@ -1,0 +1,17 @@
+# Staging's root (app-of-apps, ADR 0060): applied once by hand after Argo CD's install; from then on a commit to
+# deploy/argocd/staging/apps or to a chart or environment file is the change, and Argo CD applies it in wave order.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: staging
+  namespace: argocd
+  finalizers: [resources-finalizer.argocd.argoproj.io]
+spec:
+  project: freightflow
+  destination: { server: https://kubernetes.default.svc, namespace: argocd }
+  source:
+    repoURL: https://github.com/tsegale/cross-border-logistics-system.git
+    targetRevision: main
+    path: deploy/argocd/staging/apps
+  syncPolicy:
+    automated: { prune: true, selfHeal: true }

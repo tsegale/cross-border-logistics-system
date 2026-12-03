@@ -1,0 +1,27 @@
+# cert-manager v1.21.3: the internal CA's certificates (ADR 0058).
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: cert-manager
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "-20"
+  finalizers: [resources-finalizer.argocd.argoproj.io]
+spec:
+  project: freightflow
+  destination: { server: https://kubernetes.default.svc, namespace: cert-manager }
+  source:
+    repoURL: quay.io/jetstack/charts
+    chart: cert-manager
+    targetRevision: v1.21.3
+    helm:
+      valuesObject:
+        crds: { enabled: true, keep: true }
+        replicaCount: 2
+        podDisruptionBudget: { enabled: true, minAvailable: 1 }
+        webhook: { replicaCount: 2, podDisruptionBudget: { enabled: true, minAvailable: 1 } }
+        cainjector: { replicaCount: 2, podDisruptionBudget: { enabled: true, minAvailable: 1 } }
+  syncPolicy:
+    automated: { prune: true, selfHeal: true }
+    syncOptions: [CreateNamespace=true, ServerSideApply=true]
+    retry: { limit: 5, backoff: { duration: 10s, factor: 2, maxDuration: 3m } }

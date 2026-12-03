@@ -1,0 +1,29 @@
+# The internal CA, Kafka and its users, default-deny, RDS's roots, Kafka's storage class.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: platform
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "-10"
+  finalizers: [resources-finalizer.argocd.argoproj.io]
+spec:
+  project: freightflow
+  destination: { server: https://kubernetes.default.svc, namespace: freightflow }
+  source:
+    repoURL: https://github.com/tsegale/cross-border-logistics-system.git
+    targetRevision: main
+    path: deploy/charts/freightflow-platform
+    helm:
+      valueFiles:
+        - ../../environments/staging/aws.yaml
+        - ../../environments/staging/platform.yaml
+  syncPolicy:
+    automated: { prune: true, selfHeal: true }
+    syncOptions: [CreateNamespace=true, ServerSideApply=true]
+    # The namespace every FreightFlow workload runs in: Pod Security Standards restricted, enforced (section 2).
+    managedNamespaceMetadata:
+      labels:
+        pod-security.kubernetes.io/enforce: restricted
+        pod-security.kubernetes.io/warn: restricted
+    retry: { limit: 5, backoff: { duration: 10s, factor: 2, maxDuration: 3m } }

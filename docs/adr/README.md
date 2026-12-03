@@ -62,3 +62,4 @@ Format: [Michael Nygard's template](https://cognitect.com/blog/2011/11/15/docume
 | [0055](0055-the-rate-limiter-on-elasticache-for-valkey.md) | The rate limiter on ElastiCache for Valkey | Accepted |
 | [0056](0056-backups-in-locked-vaults.md) | Backups in locked vaults, in a second region | Accepted |
 | [0057](0057-the-edge-alb-waf-and-client-addresses.md) | The edge: a delegated zone, an ALB with WAF, and the client's address | Accepted |
+| [0060](0060-gitops-argo-cd-external-secrets-promotion-by-digest.md) | GitOps: Argo CD, External Secrets, and promotion by digest | Accepted |
