@@ -10,7 +10,7 @@ databases:
   banking: { owner: banking, client: banking-service, memory: 192Mi, sharedBuffers: 48MB }
   logistics: { owner: logistics, client: logistics-service, memory: 192Mi, sharedBuffers: 48MB }
   notification: { owner: notification, client: notification-service, memory: 128Mi, sharedBuffers: 32MB }
-  # The Keycloak Operator labels its pods app=keycloak.
-  keycloak: { owner: keycloak, clientLabels: { app: keycloak }, memory: 128Mi, sharedBuffers: 32MB }
+  # The Keycloak Operator's pods, the servers and the realm import Job's alike.
+  keycloak: { owner: keycloak, clientLabels: { app.kubernetes.io/instance: keycloak, app.kubernetes.io/managed-by: keycloak-operator }, memory: 128Mi, sharedBuffers: 32MB }
 
 issuer: freightflow-internal

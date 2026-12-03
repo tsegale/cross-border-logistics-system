@@ -83,14 +83,16 @@ spec:
               secretName: {{ .Values.db.caSecret }}
               items: [{ key: {{ .Values.db.caKey }}, path: ca.pem }]
 ---
-# The gateway and the services reach Keycloak on 8443; the instances reach each other for the clustered caches.
+# The gateway and the services reach Keycloak on 8443; the instances reach each other for the clustered caches. The
+# selector covers the server pods (app=keycloak) and the realm import Job's (app=keycloak-realm-import), which both
+# reach the database.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
   name: {{ .Values.name }}
 spec:
   podSelector:
-    matchLabels: { app: keycloak }
+    matchLabels: { app.kubernetes.io/instance: {{ .Values.name }}, app.kubernetes.io/managed-by: keycloak-operator }
   policyTypes: ["Ingress", "Egress"]
   ingress:
     - from:
