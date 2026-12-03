@@ -1,13 +1,14 @@
 {{- /* Redis, Mailpit and the partner simulator, as compose runs them. Each: a certificate under its compose name, a
-       Service, a hardened Deployment, and a policy admitting only its clients. */ -}}
+       Service, a hardened Deployment, and a policy admitting only its clients, on its port and any extraPorts
+       (Mailpit's HTTPS API on 8025, which the smoke test reads through notification-service). */ -}}
 {{- $root := . }}
 {{- $apps := list
   (dict "name" "redis" "image" .Values.images.redis "uid" 999 "gid" 1000 "port" 6379 "memory" "32Mi"
         "command" (list "sh" "/etc/freightflow/redis/start.sh") "scripts" "redis-scripts" "mount" "/etc/freightflow/redis"
-        "clients" (list "api-gateway") "probe" (list "redis-cli" "-s" "/tmp/redis.sock" "ping") "env" (dict) "secret" "")
+        "clients" (list "api-gateway") "probe" (list "redis-cli" "-s" "/tmp/redis.sock" "ping") "env" (dict) "secret" "" "extraPorts" (list))
   (dict "name" "mailpit" "image" .Values.images.mailpit "uid" 1000 "gid" 1000 "port" 1025 "memory" "48Mi"
         "command" (list "/bin/sh" "/etc/freightflow/mailpit/start.sh") "scripts" "mailpit-scripts"
-        "mount" "/etc/freightflow/mailpit" "clients" (list "notification-service") "probe" (list "/mailpit" "readyz")
+        "mount" "/etc/freightflow/mailpit" "clients" (list "notification-service") "probe" (list "/mailpit" "readyz") "extraPorts" (list 8025)
         "env" (dict "MP_MAX_MESSAGES" "5000" "MP_UI_TLS_CERT" "/tls/cert.pem" "MP_UI_TLS_KEY" "/tls/key.pem")
         "secret" "smtp:password:smtp_password")
   (dict "name" "partner-simulator" "image" .Values.images.python "uid" 1000 "gid" 1000 "port" 8090 "memory" "48Mi"
@@ -17,7 +18,7 @@
         "env" (dict "ECB_LAG_WORKING_DAYS" "0" "BON_FACTOR" "1.0016"
                     "CARRIER_CALLBACK_URL" "https://api-gateway:8080/api/v1/dcsa/notifications/carrier-kalahari-freight"
                     "CARRIER_SECRET_FILE" "/run/secrets/dcsa_carrier_secret")
-        "secret" "dcsa-carrier:secret:dcsa_carrier_secret") }}
+        "secret" "dcsa-carrier:secret:dcsa_carrier_secret" "extraPorts" (list)) }}
 {{- range $apps }}
 ---
 apiVersion: cert-manager.io/v1
@@ -43,7 +44,11 @@ metadata:
   name: {{ .name }}
 spec:
   selector: { app.kubernetes.io/name: {{ .name }} }
-  ports: [{ name: main, port: {{ .port }}, targetPort: {{ .port }} }]
+  ports:
+    - { name: main, port: {{ .port }}, targetPort: {{ .port }} }
+    {{- range .extraPorts }}
+    - { name: port-{{ . }}, port: {{ . }}, targetPort: {{ . }} }
+    {{- end }}
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -123,7 +128,11 @@ spec:
         {{- range .clients }}
         - podSelector: { matchLabels: { app.kubernetes.io/name: {{ . }} } }
         {{- end }}
-      ports: [{ port: {{ .port }}, protocol: TCP }]
+      ports:
+        - { port: {{ .port }}, protocol: TCP }
+        {{- range .extraPorts }}
+        - { port: {{ . }}, protocol: TCP }
+        {{- end }}
   egress:
     - to:
         - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: kube-system } }

@@ -466,7 +466,8 @@ replay() {
 # mail_subjects : the subjects of every email Mailpit holds for the recipient, one per line
 mail_subjects() {
   # Mailpit's API takes HTTPS only (ADR 0040): asked from notification-service, which has curl and the internal root.
-  in_stack notification-service curl -fsS --cacert /tls/ca.pem \
+  # Bounded, so an unreachable Mailpit fails a poll in seconds rather than at the kernel's connect timeout.
+  in_stack notification-service curl -fsS --connect-timeout 3 --max-time 5 --cacert /tls/ca.pem \
     "https://mailpit:8025/api/v1/search?query=to%3A%22${RECIPIENT}%22&limit=50" \
     | "$PYTHON" -c 'import json,sys; [print(m["Subject"]) for m in json.load(sys.stdin)["messages"]]'
 }
