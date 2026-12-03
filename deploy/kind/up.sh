@@ -66,11 +66,10 @@ helm upgrade --install strimzi oci://quay.io/strimzi-helm/strimzi-kafka-operator
   --namespace strimzi --create-namespace --set watchAnyNamespace=true \
   --set 'extraEnvs[0].name=STRIMZI_POD_SECURITY_PROVIDER_CLASS' --set 'extraEnvs[0].value=restricted' \
   --wait --timeout 10m
-kubectl create namespace keycloak --dry-run=client -o yaml | kubectl apply -f -
-base="https://raw.githubusercontent.com/keycloak/keycloak-k8s-resources/${KEYCLOAK}/kubernetes/cluster-wide"
-kubectl apply -f "$base/keycloaks.k8s.keycloak.org-v1.yml" -f "$base/keycloakrealmimports.k8s.keycloak.org-v1.yml"
-kubectl -n keycloak apply -f "$base/kubernetes.yml"
-kubectl -n keycloak rollout status deployment/keycloak-operator --timeout=5m
+# The operator's own kustomization (cluster-wide): it sets the namespace and the role bindings' subjects.
+kubectl create namespace keycloak-operator --dry-run=client -o yaml | kubectl apply -f -
+kubectl apply --server-side -k "https://github.com/keycloak/keycloak-k8s-resources//kubernetes/cluster-wide?ref=${KEYCLOAK}"
+kubectl -n keycloak-operator rollout status deployment/keycloak-operator --timeout=5m
 
 log "namespace ${NS}: Pod Security Standards restricted, enforced"
 kubectl create namespace "$NS" --dry-run=client -o yaml | kubectl apply -f -
