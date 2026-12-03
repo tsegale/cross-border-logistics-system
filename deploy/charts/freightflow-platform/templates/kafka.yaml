@@ -19,9 +19,11 @@ spec:
     - "*.{{ $name }}-kafka-brokers.{{ $ns }}.svc.cluster.local"
   duration: 24h
   renewBefore: 8h
+  # Kafka's PEM keystore reads PKCS#8 keys only; cert-manager writes EC keys as SEC1 unless told.
   privateKey:
     algorithm: ECDSA
     size: 256
+    encoding: PKCS8
     rotationPolicy: Always
   usages: ["server auth"]
   issuerRef:
