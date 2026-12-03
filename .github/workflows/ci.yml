@@ -362,7 +362,7 @@ jobs:
         env:
           FREIGHTFLOW_TARGET: kubernetes
         run: |
-          kubectl -n freightflow port-forward svc/api-gateway 8080:8080 > port-forward.log 2>&1 &
+          kubectl -n freightflow port-forward svc/api-gateway 8080:8080 8085:8085 > port-forward.log 2>&1 &
           for _ in $(seq 1 30); do curl -sk -o /dev/null https://127.0.0.1:8080 && break; sleep 1; done
           ./scripts/seed_demo.sh
           ./scripts/smoke_test.sh

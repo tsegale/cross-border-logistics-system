@@ -138,4 +138,4 @@ service api-gateway 1
 for name in banking-service logistics-service notification-service api-gateway; do
   kubectl -n "$NS" rollout status "deployment/${name}" --timeout=15m
 done
-log "up: kubectl -n ${NS} port-forward svc/api-gateway 8080:8080, then FREIGHTFLOW_TARGET=kubernetes scripts/smoke_test.sh"
+log "up: kubectl -n ${NS} port-forward svc/api-gateway 8080:8080 8085:8085, then FREIGHTFLOW_TARGET=kubernetes scripts/smoke_test.sh"
