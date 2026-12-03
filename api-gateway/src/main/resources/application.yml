@@ -69,6 +69,9 @@ spring:
         bundle: ${REDIS_SSL_BUNDLE:internal}
       # Bounds what a slow Redis adds to a money-moving request; a Redis that is down is rejected at once.
       timeout: ${REDIS_TIMEOUT:1s}
+      # And what a connection that stalls while opening adds: Lettuce's default is 10 s, during which the request
+      # waits. Past it the request fails closed (503) and the connection is retried in the background.
+      connect-timeout: ${REDIS_CONNECT_TIMEOUT:1s}
   cloud:
     gateway:
       server:

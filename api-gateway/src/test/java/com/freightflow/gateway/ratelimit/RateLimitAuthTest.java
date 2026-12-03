@@ -93,7 +93,13 @@ class RateLimitAuthTest {
         int port;
 
         @Test
-        void theLimitersScriptRunsWithTheGrantedAclAndTheRequestPasses() {
+        void theLimitersScriptRunsWithTheGrantedAclAndTheRequestPasses() throws InterruptedException {
+            // A connection that stalls while opening on a busy runner fails closed (503) within the 1 s connect
+            // timeout and is retried; what is tested is the user and its ACL once connected, so wait for that.
+            long deadline = System.nanoTime() + Duration.ofSeconds(20).toNanos();
+            while (transfer(port).returnResult(Void.class).getStatus().value() == 503 && System.nanoTime() < deadline) {
+                Thread.sleep(200);
+            }
             transfer(port).expectStatus().isOk()
                     .expectHeader().exists("RateLimit");
         }
