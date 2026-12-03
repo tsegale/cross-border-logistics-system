@@ -5,3 +5,7 @@ c2bec53ac833d2558b350ca212ebc946e600d5cf:docker-compose.yml:generic-api-key:72
 # Test fixture, not a credential: the DCSA webhook tests sign with a fixed HMAC key, base64 of the ASCII digits
 # "12345678901234567890123456789012". Only tests use it; compose and CI generate dcsa_carrier_secret.
 8865507a5c4e9b743f382b81b9fc8d68025dd24e:logistics-service/src/test/java/com/freightflow/logistics/dcsa/DcsaTestEvents.java:generic-api-key:13
+
+# False positive: the ACM certificate's key algorithm (key_algorithm = "EC_prime256v1") matched generic-api-key because
+# the attribute name contains "key". It names an algorithm, not a credential.
+74a837bc69fdcb3fd0d6376478b7b79c5ea3aa3f:infra/aws/modules/edge/main.tf:generic-api-key:14
