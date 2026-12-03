@@ -75,6 +75,16 @@ module "valkey" {
   kms_key_arn              = module.kms.key_arn
 }
 
+# The application's secrets and External Secrets' read-only role (ADR 0060).
+module "app_secrets" {
+  source               = "../../modules/app-secrets"
+  name                 = local.name
+  environment          = local.environment
+  kms_key_arn          = module.kms.key_arn
+  cluster_name         = module.eks.cluster_name
+  readable_secret_arns = concat(values(module.rds.master_secret_arns), [module.valkey.gateway_secret_arn])
+}
+
 module "backup" {
   source    = "../../modules/backup"
   providers = { aws = aws, aws.backup_region = aws.backup_region }

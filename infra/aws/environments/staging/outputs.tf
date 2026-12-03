@@ -43,3 +43,8 @@ output "certificate_arn" {
 output "web_acl_arn" {
   value = module.edge.web_acl_arn
 }
+
+output "secrets_to_fill" {
+  description = "Secrets Manager secrets the operator puts a value in after the first apply (docs/deployment.md)."
+  value       = module.app_secrets.filled_by_hand
+}
