@@ -1,0 +1,79 @@
+# logistics-service as docker-compose.yml runs it, on Kubernetes. Environment files set the digest and addresses.
+name: logistics-service
+environment: local
+port: 8082
+
+image:
+  repository: ghcr.io/tsegale/freightflow-logistics-service
+  digest: ""
+
+replicas: 2
+autoscaling:
+  enabled: false
+  minReplicas: 2
+  maxReplicas: 6
+  cpuPercent: 70
+
+# ADR 0029: 704 MiB, heap 35 %.
+resources:
+  cpu: 500m
+  memory: 704Mi
+javaOpts: >-
+  -XX:MaxRAMPercentage=35 -XX:InitialRAMPercentage=20 -XX:MaxMetaspaceSize=192m -Xss512k
+  -XX:+ExitOnOutOfMemoryError -XX:+UseSerialGC -Dsun.net.inetaddr.ttl=5 -Dsun.net.inetaddr.negative.ttl=1
+tmpSize: 64Mi
+
+securityContext:
+  uid: 10001
+  gid: 10001
+
+terminationGracePeriodSeconds: 45
+preStopSeconds: 10
+topologySpread:
+  whenUnsatisfiable: DoNotSchedule
+
+probes:
+  clientCertificate: true
+  startupFailureThreshold: 140
+
+tls:
+  issuer: freightflow-internal
+
+env:
+  SPRING_PROFILES_ACTIVE: default
+  BANKING_SERVICE_URI: https://banking-service:8081
+  FREIGHTFLOW_CLOCK_OFFSET: 0s
+  KAFKA_USERNAME: logistics
+  DCSA_KALAHARI_MODE: PUSH
+  DCSA_SSL_BUNDLE: internal
+  # Set per environment:
+  #   LOGISTICS_DB_URL, KEYCLOAK_ISSUER_URI, KEYCLOAK_JWK_SET_URI, KEYCLOAK_TOKEN_URI, KAFKA_BOOTSTRAP_SERVERS,
+  #   OTLP_ENDPOINT, DCSA_KALAHARI_API_URL, SERVICE_VERSION
+
+secrets:
+  - { secret: logistics-db-app, key: password, file: logistics_db_app_password }
+  - { secret: logistics-client, key: secret, file: logistics_client_secret }
+  - { secret: dcsa-carrier, key: secret, file: dcsa_carrier_secret }
+  - { secret: logistics, key: password, file: kafka_password }
+
+migrate:
+  enabled: true
+  env: {}
+  secrets:
+    - { secret: logistics-db-owner, key: password, file: logistics_db_password }
+    - { secret: logistics-db-app, key: password, file: logistics_db_app_password }
+    - { secret: db-monitoring, key: password, file: db_monitoring_password }
+
+networkPolicy:
+  ingress:
+    - from:
+        - podSelector: { matchLabels: { app.kubernetes.io/name: api-gateway } }
+      ports: [{ port: 8082, protocol: TCP }]
+  egress:
+    - to:
+        - podSelector: { matchLabels: { app.kubernetes.io/name: banking-service } }
+      ports: [{ port: 8081, protocol: TCP }]
+
+podLabels: {}
+extraVolumes: []
+extraVolumeMounts: []

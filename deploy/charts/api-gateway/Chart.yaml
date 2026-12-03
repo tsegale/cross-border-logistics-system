@@ -1,0 +1,9 @@
+apiVersion: v2
+name: api-gateway
+description: api-gateway on Kubernetes; everything it renders comes from freightflow-lib.
+type: application
+version: 0.1.0
+dependencies:
+  - name: freightflow-lib
+    version: 0.1.0
+    repository: file://../freightflow-lib

@@ -1,0 +1,8 @@
+apiVersion: v2
+name: freightflow-lib
+description: >-
+  What every FreightFlow service runs as on Kubernetes (Phase 8, section 2): a hardened Deployment, its Service,
+  certificate, disruption budget, autoscaler, network policies and, for a service with a database, the migrate Job
+  that runs before each rollout (ADR 0048). The services' charts are thin: values and one include each.
+type: library
+version: 0.1.0

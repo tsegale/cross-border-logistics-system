@@ -1,0 +1,6 @@
+dependencies:
+- name: freightflow-lib
+  repository: file://../freightflow-lib
+  version: 0.1.0
+digest: sha256:1913a5350c6a9a29a9c9b9bd026c2424ec6e9833900086a5ab4e467c15a529db
+generated: "2026-12-03T00:25:13.840157174Z"

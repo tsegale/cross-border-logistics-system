@@ -1,0 +1,86 @@
+# api-gateway as docker-compose.yml runs it, on Kubernetes. Environment files set the digest and addresses; on AWS
+# the load balancer reaches it through its Ingress (deploy/platform) and WAF sits in front (ADR 0057).
+name: api-gateway
+environment: local
+port: 8080
+# Actuator on its own port (ADR 0015), TLS without a client certificate: the probes use it.
+managementPort: 8085
+
+image:
+  repository: ghcr.io/tsegale/freightflow-api-gateway
+  digest: ""
+
+replicas: 2
+# CPU-bound under load (docs/benchmarks/knee.md): scaled on CPU.
+autoscaling:
+  enabled: true
+  minReplicas: 2
+  maxReplicas: 6
+  cpuPercent: 70
+
+# ADR 0029: 512 MiB, heap 35 %, direct memory bounded for Netty.
+resources:
+  cpu: 500m
+  memory: 512Mi
+javaOpts: >-
+  -XX:MaxRAMPercentage=35 -XX:InitialRAMPercentage=20 -XX:MaxMetaspaceSize=192m -Xss512k
+  -XX:MaxDirectMemorySize=48m -XX:+ExitOnOutOfMemoryError -XX:+UseSerialGC
+  -Dsun.net.inetaddr.ttl=5 -Dsun.net.inetaddr.negative.ttl=1
+tmpSize: 64Mi
+
+securityContext:
+  uid: 10001
+  gid: 10001
+
+terminationGracePeriodSeconds: 45
+preStopSeconds: 10
+topologySpread:
+  whenUnsatisfiable: DoNotSchedule
+
+probes:
+  port: 8085
+  clientCertificate: false
+  startupFailureThreshold: 140
+
+tls:
+  issuer: freightflow-internal
+
+env:
+  SPRING_PROFILES_ACTIVE: default
+  BANKING_SERVICE_URI: https://banking-service:8081
+  LOGISTICS_SERVICE_URI: https://logistics-service:8082
+  NOTIFICATION_SERVICE_URI: https://notification-service:8083
+  RATE_LIMIT_MONEY_RPS: "5"
+  RATE_LIMIT_MONEY_BURST: "20"
+  RATE_LIMIT_BOOKING_RPS: "2"
+  RATE_LIMIT_BOOKING_BURST: "10"
+  # Set per environment:
+  #   KEYCLOAK_SERVICE_URI, KEYCLOAK_ISSUER_URI, KEYCLOAK_JWK_SET_URI, REDIS_HOST, REDIS_SSL_BUNDLE, REDIS_USERNAME,
+  #   OTLP_ENDPOINT, SERVICE_VERSION
+
+# On AWS the rate limiter's user password (ElastiCache, ADR 0055); on kind the in-cluster Redis takes mutual TLS.
+secrets: []
+
+migrate:
+  enabled: false
+
+networkPolicy:
+  ingress:
+    # The load balancer (AWS) or the test's port-forward (kind) reach it on 8080; set per environment.
+    - from:
+        - namespaceSelector: {}
+      ports: [{ port: 8080, protocol: TCP }]
+  egress:
+    - to:
+        - podSelector: { matchLabels: { app.kubernetes.io/name: banking-service } }
+      ports: [{ port: 8081, protocol: TCP }]
+    - to:
+        - podSelector: { matchLabels: { app.kubernetes.io/name: logistics-service } }
+      ports: [{ port: 8082, protocol: TCP }]
+    - to:
+        - podSelector: { matchLabels: { app.kubernetes.io/name: notification-service } }
+      ports: [{ port: 8083, protocol: TCP }]
+
+podLabels: {}
+extraVolumes: []
+extraVolumeMounts: []

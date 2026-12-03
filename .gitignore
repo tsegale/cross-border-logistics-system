@@ -52,3 +52,6 @@ compose.images.yml
 # Each environment's own values (budget emails, admin roles) and backend settings (the bucket names the account).
 terraform.tfvars
 backend.hcl
+
+# Helm: dependencies built from Chart.lock (helm dependency build), not committed
+deploy/charts/*/charts/
