@@ -60,3 +60,14 @@ The Phase 7 brief asks for:
 - **The infrastructure images built in compose (`ca`, `keycloak`) are not signed.** They are thin layers over
   digest-pinned upstream images, built by compose. Signing them is the same job matrix, once they are deployed from
   a registry.
+
+## Amendment, Phase 8 (2026-12-03)
+- **Every image is built for linux/amd64 and linux/arm64**, each on a native runner (`ubuntu-24.04`,
+  `ubuntu-24.04-arm`), scanned per architecture, and joined into one index on main. The index is what is signed
+  (`cosign sign --recursive` also signs each platform's manifest), attested (each platform's SBOM on its manifest, the
+  amd64 one on the index; SLSA provenance on the index) and promoted by digest (ADR 0060). EKS runs Graviton nodes
+  (ADR 0053), and the laptop and CI run amd64.
+- **Keycloak's image is published the same way**, now that a cluster deploys it from a registry (ADR 0059): the gap
+  in the consequence above is closed for `keycloak`; `ca` is not deployed to a cluster (cert-manager is, ADR 0058).
+- The Maven build image is re-pinned to the index of `maven:3.10.2-eclipse-temurin-21` that lists arm64 (rebuilt
+  2026-12-02); the earlier digest listed amd64, ppc64le and s390x only.

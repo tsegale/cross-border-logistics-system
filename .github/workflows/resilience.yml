@@ -85,7 +85,7 @@ jobs:
       # The JDK that profile_jvm.py runs jcmd and jfr from, pulled before the load rather than during it.
       - name: Pull the profiler's JDK
         if: inputs.profile_rate != 'none'
-        run: docker pull -q maven:3.10.2-eclipse-temurin-21@sha256:451c216d03f7cb0a0a26f61bb037fe24dcebaf6aa4e3168789911619ff9aaea0
+        run: docker pull -q maven:3.10.2-eclipse-temurin-21@sha256:cb4a3b073836d89b4d9d5589abac7d3d4bf1fc68fb748a8aae5c5b31ae877f9c
       - name: Raise the offered rate until the stack stops keeping up
         run: |
           SSL_CERT_FILE="$(python3 scripts/internal_ca.py)"
@@ -169,7 +169,7 @@ jobs:
         run: nohup python3 benchmarks/memory_peaks.py --stop-file "$RUNNER_TEMP/memory.stop" --json benchmarks/out/soak/memory-peaks.json > benchmarks/out/soak/memory-peaks.md 2> benchmarks/out/soak/memory-peaks.err &
       - name: Start sampling notification-service's live heap
         run: |
-          docker pull -q maven:3.10.2-eclipse-temurin-21@sha256:451c216d03f7cb0a0a26f61bb037fe24dcebaf6aa4e3168789911619ff9aaea0
+          docker pull -q maven:3.10.2-eclipse-temurin-21@sha256:cb4a3b073836d89b4d9d5589abac7d3d4bf1fc68fb748a8aae5c5b31ae877f9c
           nohup python3 benchmarks/heap_live.py --service notification-service --out benchmarks/out/soak/heap \
             --stop-file "$RUNNER_TEMP/heap.stop" --compose "$COMPOSE" > benchmarks/out/soak/heap-live.log 2>&1 &
       - name: Soak
