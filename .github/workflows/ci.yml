@@ -372,6 +372,13 @@ jobs:
           kubectl get nodes -L topology.kubernetes.io/zone || true
           kubectl get pods -A -o wide || true
           kubectl -n freightflow get events --sort-by=.lastTimestamp | tail -60 || true
+          kubectl -n freightflow get networkpolicy -o wide || true
+          kubectl -n freightflow get kafka,kafkanodepool,kafkauser -o yaml | grep -A12 "^  status:" | head -80 || true
+          for pod in $(kubectl -n freightflow get pods -l strimzi.io/kind=Kafka -o name 2> /dev/null); do
+            echo "::group::${pod}, previous run, warnings and errors"
+            kubectl -n freightflow logs "$pod" --previous 2> /dev/null | grep -E " (WARN|ERROR) " | cut -c1-300 | head -120 || true
+            echo "::endgroup::"
+          done
           for pod in $(kubectl -n freightflow get pods -o name 2> /dev/null); do
             echo "::group::${pod}"
             kubectl -n freightflow logs "$pod" --all-containers --tail=80 || true
