@@ -66,6 +66,9 @@ configs:
     external-dns:
       url: https://kubernetes-sigs.github.io/external-dns/
       type: helm
+    keda:
+      url: https://kedacore.github.io/charts
+      type: helm
 
 # Single sign-on comes later; notifications are not used.
 dex:

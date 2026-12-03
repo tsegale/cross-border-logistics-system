@@ -9,6 +9,9 @@ image:
   digest: ""
 
 replicas: 2
+# KEDA scales the Kafka consumers (notification-service); this service scales on CPU.
+keda:
+  enabled: false
 autoscaling:
   enabled: false
   minReplicas: 2
