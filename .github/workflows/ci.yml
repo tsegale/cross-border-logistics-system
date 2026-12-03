@@ -368,6 +368,10 @@ jobs:
           for _ in $(seq 1 30); do curl -sk -o /dev/null https://127.0.0.1:8080 && break; sleep 1; done
           ./scripts/seed_demo.sh
           ./scripts/smoke_test.sh
+      # ADR 0061: Kyverno admits a FreightFlow image only by digest and signed by this workflow on main, and refuses
+      # it when the policy expects another signer. After the smoke test, so the stack it ran is untouched.
+      - name: Signed images only, at admission
+        run: deploy/kind/admission-test.sh
       - name: Collect the cluster's state when anything failed
         if: failure()
         run: |

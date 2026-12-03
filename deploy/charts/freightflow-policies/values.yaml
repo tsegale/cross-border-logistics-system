@@ -1,0 +1,10 @@
+# The images the policy covers: every image this repository publishes (ADR 0043).
+images: ghcr.io/tsegale/freightflow-*
+
+# Who must have signed them: CI's workflow, on main (the only ref that publishes), through GitHub's OIDC issuer.
+signer:
+  issuer: https://token.actions.githubusercontent.com
+  subject: https://github.com/tsegale/cross-border-logistics-system/.github/workflows/ci.yml@refs/heads/main
+
+# Deny refuses the pod; Audit only reports (a first sync on a new cluster may start in Audit, never stay there).
+action: Deny

@@ -1,0 +1,45 @@
+# A pod that runs a FreightFlow image is admitted only if the image is pinned by digest and cosign's keyless signature
+# on that digest names CI's workflow on main (ADR 0043, ADR 0061). It applies in every namespace: the image is what is
+# checked, wherever it runs. Images from elsewhere (the operators', PostgreSQL's) are not matched here; they are pinned
+# by digest in the charts and checked by CI's render check (ADR 0060).
+apiVersion: policies.kyverno.io/v1
+kind: ImageValidatingPolicy
+metadata:
+  name: freightflow-signed-images
+  annotations:
+    argocd.argoproj.io/sync-wave: "-15"
+spec:
+  validationActions: [{{ .Values.action }}]
+  # If Kyverno cannot answer, the pod is refused: an unavailable check never lets an image through.
+  failurePolicy: Fail
+  webhookConfiguration:
+    timeoutSeconds: 30
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [pods]
+  matchImageReferences:
+    - glob: {{ .Values.images | quote }}
+  validationConfigurations:
+    # A tag is refused, not resolved: what runs is the digest that was promoted, and nothing else.
+    mutateDigest: false
+    verifyDigest: true
+    required: true
+  attestors:
+    - name: ci
+      cosign:
+        keyless:
+          identities:
+            - issuer: {{ .Values.signer.issuer }}
+              subject: {{ .Values.signer.subject }}
+        ctlog:
+          url: https://rekor.sigstore.dev
+  variables:
+    - name: images
+      expression: >-
+        images.?containers.orValue([]) + images.?initContainers.orValue([]) + images.?ephemeralContainers.orValue([])
+  validations:
+    - expression: variables.images.map(image, verifyImageSignatures(image, [attestors.ci])).all(count, count > 0)
+      message: FreightFlow images must be pinned by digest and signed by its CI workflow on main (ADR 0061).

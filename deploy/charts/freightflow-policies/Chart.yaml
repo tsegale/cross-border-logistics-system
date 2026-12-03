@@ -1,0 +1,7 @@
+apiVersion: v2
+name: freightflow-policies
+description: >-
+  Admission policies (ADR 0061): Kyverno refuses any pod whose FreightFlow image is not pinned by digest and signed by
+  this repository's CI workflow on main, so Phase 7's signatures are enforced at the cluster's door.
+type: application
+version: 0.1.0

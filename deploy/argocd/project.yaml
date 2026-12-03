@@ -13,12 +13,14 @@ spec:
     - quay.io/strimzi-helm
     - https://charts.external-secrets.io
     - https://argoproj.github.io/argo-helm
+    - https://kyverno.github.io/kyverno/
   destinations:
     - { server: https://kubernetes.default.svc, namespace: argocd }
     - { server: https://kubernetes.default.svc, namespace: cert-manager }
     - { server: https://kubernetes.default.svc, namespace: strimzi }
     - { server: https://kubernetes.default.svc, namespace: keycloak-operator }
     - { server: https://kubernetes.default.svc, namespace: external-secrets }
+    - { server: https://kubernetes.default.svc, namespace: kyverno }
     - { server: https://kubernetes.default.svc, namespace: freightflow }
   # Cluster-scoped kinds the operators and the platform chart create; nothing else at cluster scope.
   clusterResourceWhitelist:
@@ -31,5 +33,6 @@ spec:
     - { group: cert-manager.io, kind: ClusterIssuer }
     - { group: external-secrets.io, kind: ClusterSecretStore }
     - { group: storage.k8s.io, kind: StorageClass }
+    - { group: policies.kyverno.io, kind: ImageValidatingPolicy }
   orphanedResources:
     warn: true
