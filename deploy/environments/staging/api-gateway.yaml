@@ -13,9 +13,16 @@ env:
   REDIS_HOST: "{{ .Values.aws.valkey.host }}"
   REDIS_USERNAME: api-gateway
   REDIS_SSL_BUNDLE: ""
+  # The load balancer's nodes are in the public subnets (infra/aws/modules/network): only from there is the last
+  # X-Forwarded-For entry the client (ClientAddress, ADR 0057).
+  GATEWAY_TRUSTED_PROXIES: 10.40.240.0/24,10.40.241.0/24,10.40.242.0/24
 secrets:
   - { secret: api-gateway-redis, key: password, file: redis_password }
 networkPolicy:
+  # Only the load balancer reaches it (target type ip, ADR 0057), from the public subnets.
+  ingress:
+    - from: [{ ipBlock: { cidr: 10.40.240.0/24 } }, { ipBlock: { cidr: 10.40.241.0/24 } }, { ipBlock: { cidr: 10.40.242.0/24 } }]
+      ports: [{ port: 8080, protocol: TCP }]
   extraEgress:
     - to: [{ ipBlock: { cidr: 10.40.0.0/20 } }, { ipBlock: { cidr: 10.40.16.0/20 } }, { ipBlock: { cidr: 10.40.32.0/20 } }]
       ports: [{ port: 6379, protocol: TCP }]

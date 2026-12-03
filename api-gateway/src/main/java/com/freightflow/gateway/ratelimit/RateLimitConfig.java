@@ -32,8 +32,9 @@ public class RateLimitConfig {
     @Bean
     RateLimitGatewayFilterFactory rateLimitGatewayFilterFactory(RedisRateLimiter redisRateLimiter,
                                                                 KeyResolver callerKeyResolver,
-                                                                io.micrometer.core.instrument.MeterRegistry meters) {
-        return new RateLimitGatewayFilterFactory(redisRateLimiter, callerKeyResolver, meters);
+                                                                io.micrometer.core.instrument.MeterRegistry meters,
+                                                                com.freightflow.gateway.edge.ClientAddress clientAddress) {
+        return new RateLimitGatewayFilterFactory(redisRateLimiter, callerKeyResolver, meters, clientAddress);
     }
 
     /**

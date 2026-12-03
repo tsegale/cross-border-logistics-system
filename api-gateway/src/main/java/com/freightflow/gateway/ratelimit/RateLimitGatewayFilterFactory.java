@@ -1,5 +1,6 @@
 package com.freightflow.gateway.ratelimit;
 
+import com.freightflow.gateway.edge.ClientAddress;
 import com.freightflow.gateway.edge.Problems;
 import com.freightflow.gateway.security.SecurityEvents;
 import org.slf4j.Logger;
@@ -103,13 +104,16 @@ public class RateLimitGatewayFilterFactory extends AbstractGatewayFilterFactory<
     private final RedisRateLimiter rateLimiter;
     private final KeyResolver keyResolver;
     private final io.micrometer.core.instrument.MeterRegistry meters;
+    private final ClientAddress clientAddress;
 
     public RateLimitGatewayFilterFactory(RedisRateLimiter rateLimiter, KeyResolver keyResolver,
-                                         io.micrometer.core.instrument.MeterRegistry meters) {
+                                         io.micrometer.core.instrument.MeterRegistry meters,
+                                         ClientAddress clientAddress) {
         super(Config.class);
         this.rateLimiter = rateLimiter;
         this.keyResolver = keyResolver;
         this.meters = meters;
+        this.clientAddress = clientAddress;
     }
 
     @Override
@@ -151,8 +155,8 @@ public class RateLimitGatewayFilterFactory extends AbstractGatewayFilterFactory<
                 String carrier = path.substring(path.lastIndexOf('/') + 1);
                 yield Mono.just("carrier:" + (CARRIER.matcher(carrier).matches() ? carrier : "invalid"));
             }
-            case SOURCE -> Mono.just("source:" + java.util.Optional.ofNullable(exchange.getRequest().getRemoteAddress())
-                    .map(address -> address.getAddress().getHostAddress()).orElse("unknown"));
+            // The client behind the load balancer, never an address the client wrote itself (ADR 0057).
+            case SOURCE -> Mono.just("source:" + clientAddress.of(exchange.getRequest()));
         };
     }
 

@@ -53,3 +53,10 @@ per-source bucket.
   in the WAF logs and metrics, alerted in section 4.
 - The gateway gains a trusted-proxy setting (the public subnets' CIDRs) with a test that a forged header from an
   untrusted peer is ignored.
+
+## Implementation (2026-12-03)
+The client's address is `ClientAddress` in the gateway, used for every per-source budget: the trusted peers are
+`GATEWAY_TRUSTED_PROXIES` (staging: the three public /24s), only the last `X-Forwarded-For` entry is read, only as an IP
+literal (a name is never looked up), and from any other peer the header is ignored. `ClientAddressTest` covers the
+rules; `ForwardedSourceLimitsTest` shows, against Redis, that forwarded clients get separate budgets behind a trusted
+proxy and that the header changes nothing without one. Staging's gateway admits connections only from those subnets.
