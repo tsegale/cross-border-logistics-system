@@ -1,0 +1,21 @@
+environment: kind
+replicas: 1
+env:
+  NOTIFICATION_DB_URL: jdbc:postgresql://notification-db:5432/notification?sslmode=verify-full&sslrootcert=/tls/ca.pem
+  KEYCLOAK_ISSUER_URI: https://127.0.0.1:8080/realms/freightflow
+  KEYCLOAK_JWK_SET_URI: https://keycloak-service:8443/realms/freightflow/protocol/openid-connect/certs
+  KAFKA_BOOTSTRAP_SERVERS: freightflow-kafka-bootstrap:9093
+  SMTP_HOST: mailpit
+  SMTP_PORT: "1025"
+migrate:
+  env:
+    NOTIFICATION_DB_URL: jdbc:postgresql://notification-db:5432/notification?sslmode=verify-full&sslrootcert=/tls/ca.pem
+    NOTIFICATION_DB_USER: notification
+networkPolicy:
+  extraEgress:
+    - to: [{ podSelector: { matchLabels: { app.kubernetes.io/name: notification-db } } }]
+      ports: [{ port: 5432, protocol: TCP }]
+    - to: [{ podSelector: { matchLabels: { app: keycloak } } }]
+      ports: [{ port: 8443, protocol: TCP }]
+    - to: [{ podSelector: { matchLabels: { app.kubernetes.io/name: mailpit } } }]
+      ports: [{ port: 1025, protocol: TCP }, { port: 8025, protocol: TCP }]

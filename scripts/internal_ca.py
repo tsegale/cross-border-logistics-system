@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import os
 import ssl
 import subprocess
 import sys
@@ -27,11 +28,18 @@ ROOT_FILE = REPOSITORY / ".tls" / "ca.pem"
 
 @lru_cache(maxsize=1)
 def root_path() -> Path:
-    result = subprocess.run(
-        ["docker", "compose", "--project-directory", str(REPOSITORY), "exec", "-T", "cert-agent",
-         "cat", "/home/step/ca.pem"],
-        capture_output=True, check=False)
-    pem = result.stdout.decode(errors="replace")
+    if os.environ.get("FREIGHTFLOW_TARGET") == "kubernetes":
+        # On Kubernetes the root is cert-manager's (deploy/charts/freightflow-platform, ADR 0058).
+        result = subprocess.run(
+            ["kubectl", "-n", "cert-manager", "get", "secret", "freightflow-internal-ca",
+             "-o", r"jsonpath={.data.ca\.crt}"], capture_output=True, check=False)
+        pem = base64.b64decode(result.stdout or b"").decode(errors="replace") if result.returncode == 0 else ""
+    else:
+        result = subprocess.run(
+            ["docker", "compose", "--project-directory", str(REPOSITORY), "exec", "-T", "cert-agent",
+             "cat", "/home/step/ca.pem"],
+            capture_output=True, check=False)
+        pem = result.stdout.decode(errors="replace")
     if result.returncode != 0 or "BEGIN CERTIFICATE" not in pem:
         raise SystemExit("internal_ca: could not read the CA's root from cert-agent; is the stack up? "
                          + result.stderr.decode(errors="replace").strip())

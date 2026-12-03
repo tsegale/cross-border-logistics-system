@@ -1,0 +1,26 @@
+# The charts' test cluster (section 2): Kubernetes 1.37 as on EKS (ADR 0053), three workers labelled as three zones
+# so topology spread, disruption budgets and Kafka's rack awareness behave as on AWS. kind enforces NetworkPolicy
+# (kube-network-policies, kind v0.24 and later), so the default-deny policies are tested for real. Images come from a
+# local registry (deploy/kind/up.sh), so each is deployed by digest, as Argo CD deploys them.
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+name: freightflow
+containerdConfigPatches:
+  - |-
+    [plugins."io.containerd.grpc.v1.cri".registry]
+      config_path = "/etc/containerd/certs.d"
+nodes:
+  - role: control-plane
+    image: kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5
+  - role: worker
+    image: kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5
+    labels:
+      topology.kubernetes.io/zone: zone-a
+  - role: worker
+    image: kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5
+    labels:
+      topology.kubernetes.io/zone: zone-b
+  - role: worker
+    image: kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5
+    labels:
+      topology.kubernetes.io/zone: zone-c

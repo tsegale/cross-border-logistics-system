@@ -1,0 +1,8 @@
+# kind: one instance (the runner's 4 vCPUs and 16 GB hold the whole system); two, spread over zones, on AWS.
+instances: 1
+hostname: https://127.0.0.1:8080
+resources:
+  cpu: 250m
+  memory: 704Mi
+topologySpread:
+  whenUnsatisfiable: ScheduleAnyway

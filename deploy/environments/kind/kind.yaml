@@ -1,0 +1,1 @@
+# images.postgres is set by deploy/kind/up.sh: infra/postgres, built and pushed to the kind registry.

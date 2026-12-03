@@ -1,0 +1,9 @@
+# kind: three small brokers (replication factor 3 needs three), on kind's default storage class.
+kafka:
+  replicas: 3
+  storage:
+    size: 2Gi
+  resources:
+    cpu: 200m
+    memory: 768Mi
+  heap: 384m

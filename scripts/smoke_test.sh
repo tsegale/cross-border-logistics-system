@@ -412,10 +412,61 @@ dc() {
   docker compose --project-directory "${SCRIPTS}/.." "$@"
 }
 
+# The stack runs on compose, or on Kubernetes (FREIGHTFLOW_TARGET=kubernetes: deploy/kind/up.sh, the same names as
+# Deployments and StatefulSets in FREIGHTFLOW_NAMESPACE).
+TARGET="${FREIGHTFLOW_TARGET:-compose}"
+NAMESPACE="${FREIGHTFLOW_NAMESPACE:-freightflow}"
+
+# in_stack <container> <command...> : a command inside one of the stack's containers, stdin passed through
+in_stack() {
+  local name="$1"
+  shift
+  if [[ "$TARGET" == kubernetes ]]; then
+    local kind=deployment
+    [[ "$name" == *-db ]] && kind=statefulset
+    kubectl -n "$NAMESPACE" exec -i "${kind}/${name}" -- "$@"
+  else
+    dc exec -T "$name" "$@"
+  fi
+}
+
+# replay : key|value lines from stdin onto freightflow.shipment.v1, as a principal that may write it. On compose the
+# broker's admin; on Kubernetes the topic's owner, logistics, from a broker pod, its password and the CA sent on stdin
+# so neither is in a process list. The tool gets a small heap next to the broker, not the broker's KAFKA_HEAP_OPTS.
+replay() {
+  if [[ "$TARGET" == kubernetes ]]; then
+    {
+      kubectl -n "$NAMESPACE" get secret logistics -o jsonpath='{.data.password}' | base64 -d
+      printf '\n'
+      kubectl -n cert-manager get secret freightflow-internal-ca -o jsonpath='{.data.ca\.crt}' | base64 -d
+      printf '%s\n' '--records--'
+      cat
+    } | kubectl -n "$NAMESPACE" exec -i freightflow-dual-role-0 -- bash -c '
+      read -r password
+      : > /tmp/smoke-ca.pem
+      while IFS= read -r line && [[ "$line" != --records-- ]]; do printf "%s\n" "$line" >> /tmp/smoke-ca.pem; done
+      export KAFKA_HEAP_OPTS=-Xmx64m KAFKA_JVM_PERFORMANCE_OPTS="-XX:+UseSerialGC -XX:TieredStopAtLevel=1"
+      printf "security.protocol=SASL_SSL\nssl.truststore.type=PEM\nssl.truststore.location=/tmp/smoke-ca.pem\nsasl.mechanism=SCRAM-SHA-512\nsasl.jaas.config=org.apache.kafka.common.security.scram.ScramLoginModule required username=\"logistics\" password=\"%s\";\n" \
+        "$password" > /tmp/smoke-producer.properties
+      /opt/kafka/bin/kafka-console-producer.sh --bootstrap-server freightflow-kafka-bootstrap:9093 \
+        --producer.config /tmp/smoke-producer.properties --topic freightflow.shipment.v1 \
+        --property parse.key=true --property key.separator="|" > /dev/null
+      rm -f /tmp/smoke-producer.properties /tmp/smoke-ca.pem'
+  else
+    dc exec -T kafka bash -c '
+      export KAFKA_HEAP_OPTS=-Xmx64m KAFKA_JVM_PERFORMANCE_OPTS="-XX:+UseSerialGC -XX:TieredStopAtLevel=1"
+      printf "security.protocol=SASL_SSL\nssl.truststore.type=PEM\nssl.truststore.location=/tls/ca.pem\nsasl.mechanism=SCRAM-SHA-512\nsasl.jaas.config=org.apache.kafka.common.security.scram.ScramLoginModule required username=\"admin\" password=\"%s\";\n" \
+        "$(cat /run/secrets/kafka_admin_password)" > /tmp/smoke-admin.properties
+      /opt/kafka/bin/kafka-console-producer.sh --bootstrap-server kafka:29092 --producer.config /tmp/smoke-admin.properties \
+        --topic freightflow.shipment.v1 --property parse.key=true --property key.separator="|" > /dev/null
+      rm -f /tmp/smoke-admin.properties'
+  fi
+}
+
 # mail_subjects : the subjects of every email Mailpit holds for the recipient, one per line
 mail_subjects() {
   # Mailpit's API takes HTTPS only (ADR 0040): asked from notification-service, which has curl and the internal root.
-  dc exec -T notification-service curl -fsS --cacert /tls/ca.pem \
+  in_stack notification-service curl -fsS --cacert /tls/ca.pem \
     "https://mailpit:8025/api/v1/search?query=to%3A%22${RECIPIENT}%22&limit=50" \
     | "$PYTHON" -c 'import json,sys; [print(m["Subject"]) for m in json.load(sys.stdin)["messages"]]'
 }
@@ -438,7 +489,7 @@ wait_for_mail() {
 # consumed <type> <outcome> : notification-service's count of consumed events of this type and outcome
 consumed() {
   # Mutual TLS (ADR 0040): from inside the container, with the certificate it accepts as itself.
-  dc exec -T notification-service curl -fsS --cacert /tls/ca.pem --cert /tls/cert.pem --key /tls/key.pem \
+  in_stack notification-service curl -fsS --cacert /tls/ca.pem --cert /tls/cert.pem --key /tls/key.pem \
       https://localhost:8083/actuator/prometheus \
     | awk -v type="$1" -v outcome="$2" '$1 ~ /^freightflow_events_consumed_total\{/ && index($1, "type=\"" type "\"") && index($1, "outcome=\"" outcome "\"") { sum += $2 } END { printf "%d\n", sum }'
 }
@@ -484,18 +535,11 @@ call 200 GET "/api/v1/notifications?limit=10"
 expect .items[0].organizationId "$HANSEATIC"
 
 # A duplicate by hand: the booking event, exactly as logistics published it, sent to the topic again as admin.
-BOOKED_EVENT="$(dc exec -T logistics-db psql -U "${LOGISTICS_DB_USER:-logistics}" -d logistics -At -c \
+BOOKED_EVENT="$(in_stack logistics-db psql -U "${LOGISTICS_DB_USER:-logistics}" -d logistics -At -c \
   "SELECT envelope::text FROM event_outbox WHERE aggregate_id = '${HAN_SHIP}' AND sequence = 1")"
 [[ -n "$BOOKED_EVENT" ]] || { echo "FAIL: no booking event for ${HAN_SHIP} in logistics' outbox" >&2; exit 1; }
 DUPLICATES_BEFORE="$(consumed shipment.booked duplicate)"
-# The tool runs inside the broker's 512m limit, next to the broker: a small heap, not the broker's KAFKA_HEAP_OPTS.
-printf '%s|%s\n' "$HAN_SHIP" "$BOOKED_EVENT" | dc exec -T kafka bash -c '
-  export KAFKA_HEAP_OPTS=-Xmx64m KAFKA_JVM_PERFORMANCE_OPTS="-XX:+UseSerialGC -XX:TieredStopAtLevel=1"
-  printf "security.protocol=SASL_SSL\nssl.truststore.type=PEM\nssl.truststore.location=/tls/ca.pem\nsasl.mechanism=SCRAM-SHA-512\nsasl.jaas.config=org.apache.kafka.common.security.scram.ScramLoginModule required username=\"admin\" password=\"%s\";\n" \
-    "$(cat /run/secrets/kafka_admin_password)" > /tmp/smoke-admin.properties
-  /opt/kafka/bin/kafka-console-producer.sh --bootstrap-server kafka:29092 --producer.config /tmp/smoke-admin.properties \
-    --topic freightflow.shipment.v1 --property parse.key=true --property key.separator="|" > /dev/null
-  rm -f /tmp/smoke-admin.properties'
+printf '%s|%s\n' "$HAN_SHIP" "$BOOKED_EVENT" | replay
 for _ in $(seq 1 120); do
   [[ "$(consumed shipment.booked duplicate)" -gt "$DUPLICATES_BEFORE" ]] && break
   sleep 0.5
@@ -535,7 +579,7 @@ call 200 PUT "/api/v1/shipments/${DCSA_SHIP}/carrier" "{\"carrierId\":\"carrier-
 as anonymous
 call 401 POST /api/v1/dcsa/notifications/carrier-kalahari-freight '[{"eventID":"3cecb101-7a1a-43a4-9d62-e88a131651e2"}]'   "Subscription-ID: 6f2d0a6e-1c1d-4f53-9a64-1c4e8f0b7a21" "Notification-Signature: sha256=00"
 expect .type https://freightflow.dev/problems/invalid-webhook-signature
-dc exec -T partner-simulator python -c "import ssl, urllib.request; urllib.request.urlopen(urllib.request.Request(
+in_stack partner-simulator python -c "import ssl, urllib.request; urllib.request.urlopen(urllib.request.Request(
   'https://localhost:8090/_control/carrier/voyages', method='POST', data=b'{\"containerNumber\":\"CSQU3054383\",\"origin\":\"NAWVB\",\"destination\":\"DEHAM\",\"intervalSeconds\":1,\"carrierBookingReference\":\"${DCSA_BOOKING}\"}'), timeout=10,
   context=ssl.create_default_context(cafile='/tls/ca.pem'))" > /dev/null
 as customer-namib-exports
@@ -543,7 +587,7 @@ wait_for "/api/v1/shipments/${DCSA_SHIP}" .status DELIVERED
 expect .payment.status CAPTURED
 # The vessel's DEPA and ARRI name no container: they reached the shipment by its booking reference and by the vessel
 # and voyage its LOAD was reported on (ADR 0037).
-DCSA_TRANSPORT="$(dc exec -T logistics-db psql -U "${LOGISTICS_DB_USER:-logistics}" -d logistics -At -c \
+DCSA_TRANSPORT="$(in_stack logistics-db psql -U "${LOGISTICS_DB_USER:-logistics}" -d logistics -At -c \
   "SELECT count(*) FROM dcsa_event_shipments l JOIN dcsa_events e ON e.id = l.dcsa_event_id
    WHERE l.shipment_id = '${DCSA_SHIP}' AND e.event_type = 'TRANSPORT' AND l.outcome = 'APPLIED'" | tr -d '[:space:]')"
 if [[ "$DCSA_TRANSPORT" != "2" ]]; then

@@ -326,6 +326,58 @@ jobs:
       - if: failure()
         run: $COMPOSE logs --tail 150
 
+  # Phase 8, section 2: the same charts that run on AWS, on a three-zone kind cluster with the same operators, every
+  # image by digest, Pod Security Standards restricted enforced and default-deny network policies; then the demo data
+  # and the smoke test through the gateway, as the compose job runs them.
+  charts:
+    name: Charts on kind, smoke test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Generated cluster resources match their sources
+        run: |
+          python3 scripts/kafka_users.py --check
+          python3 scripts/keycloak_realm_import.py --check
+      - name: Install kind and Helm, checked against their published SHA-256
+        run: |
+          curl -fsSLo kind https://github.com/kubernetes-sigs/kind/releases/download/v0.33.0/kind-linux-amd64
+          echo "aee6151561422756b764a4ae28e7f44cda5af5a9eead3cc9985112b1de8d8e0d  kind" | sha256sum -c -
+          curl -fsSLo helm.tar.gz https://get.helm.sh/helm-v4.3.2-linux-amd64.tar.gz
+          echo "d1c0278d46beab79582d7e50f5b3dc206944ba8e577cde618513fd07daa53983  helm.tar.gz" | sha256sum -c -
+          tar -xzf helm.tar.gz linux-amd64/helm
+          sudo install -m 0755 kind /usr/local/bin/kind
+          sudo install -m 0755 linux-amd64/helm /usr/local/bin/helm
+          rm -rf kind helm.tar.gz linux-amd64
+      - name: Generate the stack's secrets into secrets/
+        run: |
+          cp .env.example .env
+          python3 scripts/generate_secrets.py
+      - name: Cluster, operators, platform, Keycloak and the services, timed
+        run: |
+          start=$(date +%s)
+          deploy/kind/up.sh
+          echo "Up in $(( $(date +%s) - start )) s" >> "$GITHUB_STEP_SUMMARY"
+      - name: Seed demo data and run the smoke test through the gateway
+        env:
+          FREIGHTFLOW_TARGET: kubernetes
+        run: |
+          kubectl -n freightflow port-forward svc/api-gateway 8080:8080 > port-forward.log 2>&1 &
+          for _ in $(seq 1 30); do curl -sk -o /dev/null https://127.0.0.1:8080 && break; sleep 1; done
+          ./scripts/seed_demo.sh
+          ./scripts/smoke_test.sh
+      - name: What ran, and why anything did not
+        if: always()
+        run: |
+          kubectl get nodes -L topology.kubernetes.io/zone || true
+          kubectl get pods -A -o wide || true
+          kubectl -n freightflow get events --sort-by=.lastTimestamp | tail -60 || true
+          for pod in $(kubectl -n freightflow get pods -o name 2> /dev/null); do
+            echo "::group::${pod}"
+            kubectl -n freightflow logs "$pod" --all-containers --tail=80 || true
+            echo "::endgroup::"
+          done
+
   # Every tracked text file is stored with LF (.gitattributes). Dependabot's wrapper bumps have written mvnw.cmd into the
   # index with CRLF, which then shows as changed on every checkout.
   line-endings:

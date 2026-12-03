@@ -82,6 +82,17 @@ spec:
         tls: true
         authentication:
           type: scram-sha-512
+        # Strimzi writes the listener's network policy: only the services, the collector and the brokers themselves
+        # (the smoke test's replay runs in a broker pod) may connect.
+        networkPolicyPeers:
+          - podSelector:
+              matchExpressions:
+                - key: app.kubernetes.io/name
+                  operator: In
+                  values: [banking-service, logistics-service, notification-service, otel-collector]
+          - podSelector:
+              matchLabels:
+                strimzi.io/cluster: {{ $name }}
         configuration:
           brokerCertChainAndKey:
             secretName: {{ $name }}-kafka-listener

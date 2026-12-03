@@ -1,0 +1,21 @@
+environment: kind
+replicas: 1
+env:
+  LOGISTICS_DB_URL: jdbc:postgresql://logistics-db:5432/logistics?sslmode=verify-full&sslrootcert=/tls/ca.pem
+  KEYCLOAK_ISSUER_URI: https://127.0.0.1:8080/realms/freightflow
+  KEYCLOAK_JWK_SET_URI: https://keycloak-service:8443/realms/freightflow/protocol/openid-connect/certs
+  KEYCLOAK_TOKEN_URI: https://keycloak-service:8443/realms/freightflow/protocol/openid-connect/token
+  KAFKA_BOOTSTRAP_SERVERS: freightflow-kafka-bootstrap:9093
+  DCSA_KALAHARI_API_URL: https://partner-simulator:8090/carrier
+migrate:
+  env:
+    LOGISTICS_DB_URL: jdbc:postgresql://logistics-db:5432/logistics?sslmode=verify-full&sslrootcert=/tls/ca.pem
+    LOGISTICS_DB_USER: logistics
+networkPolicy:
+  extraEgress:
+    - to: [{ podSelector: { matchLabels: { app.kubernetes.io/name: logistics-db } } }]
+      ports: [{ port: 5432, protocol: TCP }]
+    - to: [{ podSelector: { matchLabels: { app: keycloak } } }]
+      ports: [{ port: 8443, protocol: TCP }]
+    - to: [{ podSelector: { matchLabels: { app.kubernetes.io/name: partner-simulator } } }]
+      ports: [{ port: 8090, protocol: TCP }]

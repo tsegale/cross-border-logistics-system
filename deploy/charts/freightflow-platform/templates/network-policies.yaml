@@ -10,29 +10,7 @@ spec:
   podSelector: {}
   policyTypes: ["Ingress", "Egress"]
 ---
-# Kafka: the services and the collector reach the TLS listener; the brokers talk among themselves (Strimzi's own
-# policies cover its internal ports) and to DNS.
-apiVersion: networking.k8s.io/v1
-kind: NetworkPolicy
-metadata:
-  name: kafka-clients
-spec:
-  podSelector:
-    matchLabels:
-      strimzi.io/cluster: {{ .Values.kafka.name }}
-      strimzi.io/kind: Kafka
-  policyTypes: ["Ingress"]
-  ingress:
-    - from:
-        - podSelector:
-            matchExpressions:
-              - key: app.kubernetes.io/name
-                operator: In
-                values: [banking-service, logistics-service, notification-service]
-      ports:
-        - { port: 9093, protocol: TCP }
----
-# The services may reach the brokers (egress side of the policy above).
+# The services may reach the brokers; who the brokers accept is the listener's networkPolicyPeers (kafka.yaml).
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:

@@ -135,8 +135,9 @@ spec:
       stabilizationWindowSeconds: 300
 {{- end }}
 
-{{/* Default deny is the namespace's (deploy/platform); this lets in only the callers named in values, and out only
-     to DNS and the destinations named in values. */}}
+{{/* Default deny is the namespace's (freightflow-platform); this lets in only the callers named in values, and out
+     only to DNS and the destinations named in values: `ingress` and `egress` are the service's own flows, the
+     environment adds `extraIngress` and `extraEgress` (its database, Keycloak, the load balancer). */}}
 {{- define "freightflow.networkPolicy" -}}
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -150,7 +151,7 @@ spec:
       {{- include "freightflow.selector" . | nindent 6 }}
   policyTypes: ["Ingress", "Egress"]
   ingress:
-    {{- range .Values.networkPolicy.ingress }}
+    {{- range concat .Values.networkPolicy.ingress (.Values.networkPolicy.extraIngress | default list) }}
     - from:
         {{- toYaml .from | nindent 8 }}
       ports:
@@ -167,7 +168,7 @@ spec:
       ports:
         - { port: 53, protocol: UDP }
         - { port: 53, protocol: TCP }
-    {{- range .Values.networkPolicy.egress }}
+    {{- range concat .Values.networkPolicy.egress (.Values.networkPolicy.extraEgress | default list) }}
     - to:
         {{- toYaml .to | nindent 8 }}
       ports:

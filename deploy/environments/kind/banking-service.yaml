@@ -1,0 +1,22 @@
+environment: kind
+replicas: 1
+env:
+  BANKING_DB_URL: jdbc:postgresql://banking-db:5432/banking?sslmode=verify-full&sslrootcert=/tls/ca.pem
+  KEYCLOAK_ISSUER_URI: https://127.0.0.1:8080/realms/freightflow
+  KEYCLOAK_JWK_SET_URI: https://keycloak-service:8443/realms/freightflow/protocol/openid-connect/certs
+  KAFKA_BOOTSTRAP_SERVERS: freightflow-kafka-bootstrap:9093
+  ECB_BASE_URL: https://partner-simulator:8090/ecb
+  BON_RATES_URL: https://partner-simulator:8090/bon/ratestable/api/rates
+  REFERENCE_RATES_SSL_BUNDLE: internal
+migrate:
+  env:
+    BANKING_DB_URL: jdbc:postgresql://banking-db:5432/banking?sslmode=verify-full&sslrootcert=/tls/ca.pem
+    BANKING_DB_USER: banking
+networkPolicy:
+  extraEgress:
+    - to: [{ podSelector: { matchLabels: { app.kubernetes.io/name: banking-db } } }]
+      ports: [{ port: 5432, protocol: TCP }]
+    - to: [{ podSelector: { matchLabels: { app: keycloak } } }]
+      ports: [{ port: 8443, protocol: TCP }]
+    - to: [{ podSelector: { matchLabels: { app.kubernetes.io/name: partner-simulator } } }]
+      ports: [{ port: 8090, protocol: TCP }]

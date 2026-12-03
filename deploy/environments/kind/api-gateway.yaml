@@ -1,0 +1,15 @@
+environment: kind
+autoscaling:
+  enabled: false
+replicas: 1
+env:
+  KEYCLOAK_SERVICE_URI: https://keycloak-service:8443
+  KEYCLOAK_ISSUER_URI: https://127.0.0.1:8080/realms/freightflow
+  KEYCLOAK_JWK_SET_URI: https://keycloak-service:8443/realms/freightflow/protocol/openid-connect/certs
+  REDIS_HOST: redis
+networkPolicy:
+  extraEgress:
+    - to: [{ podSelector: { matchLabels: { app.kubernetes.io/name: redis } } }]
+      ports: [{ port: 6379, protocol: TCP }]
+    - to: [{ podSelector: { matchLabels: { app: keycloak } } }]
+      ports: [{ port: 8443, protocol: TCP }]
