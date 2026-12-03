@@ -16,6 +16,8 @@ target/
 # Secrets: never commit these
 .env
 *.pem
+# Except AWS's published RDS root certificates (public, no key; truststore.pki.rds.amazonaws.com, ADR 0060).
+!deploy/charts/freightflow-platform/files/rds-ca/*-bundle.pem
 *.key
 secrets/
 docker-compose.override.yml
