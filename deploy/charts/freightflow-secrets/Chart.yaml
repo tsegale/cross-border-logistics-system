@@ -1,0 +1,8 @@
+apiVersion: v2
+name: freightflow-secrets
+description: >-
+  The application's secrets on AWS (ADR 0060): External Secrets syncs them from Secrets Manager (infra/aws/modules/
+  app-secrets) into the namespace under the names and keys deploy/kind/up.sh makes from secrets/, so the services'
+  charts are the same on kind and on AWS.
+type: application
+version: 0.1.0

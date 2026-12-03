@@ -1,0 +1,14 @@
+# The environment's aws.yaml (scripts/aws_values.py) sets aws.region, aws.secretsPrefix (freightflow/<environment>),
+# aws.postgres.<db>.masterSecret (RDS's master secret, for the bootstrap Job only) and aws.valkey.secret (the rate
+# limiter's ElastiCache user).
+aws: {}
+
+# How often a changed value in Secrets Manager reaches the cluster. A pod reads its files from the config tree when it
+# starts; a rotated database password reaches a running service on its next restart.
+refreshInterval: 1h
+
+# The services' databases (owner and runtime role) and Keycloak's (owner only).
+databases: [banking, logistics, notification]
+
+# The realm's web origin (KEYCLOAK_WEB_ORIGIN), not a secret: the environment's public address.
+webOrigin: ""

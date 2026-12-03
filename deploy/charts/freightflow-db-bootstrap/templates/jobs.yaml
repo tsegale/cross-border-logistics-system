@@ -1,0 +1,102 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: db-bootstrap
+  annotations:
+    argocd.argoproj.io/sync-wave: "-4"
+data:
+  bootstrap.sh: |
+    {{- .Files.Get "files/bootstrap.sh" | nindent 4 }}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: db-bootstrap
+  annotations:
+    argocd.argoproj.io/sync-wave: "-4"
+automountServiceAccountToken: false
+---
+# DNS and RDS's port, nothing else.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: db-bootstrap
+  annotations:
+    argocd.argoproj.io/sync-wave: "-4"
+spec:
+  podSelector:
+    matchLabels: { app.kubernetes.io/name: db-bootstrap }
+  policyTypes: ["Ingress", "Egress"]
+  egress:
+    - to:
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: kube-system } }
+          podSelector: { matchLabels: { k8s-app: kube-dns } }
+      ports: [{ port: 53, protocol: UDP }, { port: 53, protocol: TCP }]
+    - to: {{ toJson (required "dbEgressTo" .Values.dbEgressTo) }}
+      ports: [{ port: 5432, protocol: TCP }]
+{{- range $db, $spec := .Values.databases }}
+---
+# A Sync hook before the services' Applications (wave -3 in deploy/argocd): replaced on every sync, so it runs again
+# and puts back what drifted.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ $db }}-db-bootstrap
+  annotations:
+    argocd.argoproj.io/hook: Sync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+spec:
+  backoffLimit: 6
+  activeDeadlineSeconds: 600
+  ttlSecondsAfterFinished: 86400
+  template:
+    metadata:
+      labels: { app.kubernetes.io/name: db-bootstrap, app.kubernetes.io/part-of: freightflow }
+    spec:
+      restartPolicy: Never
+      serviceAccountName: db-bootstrap
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 70
+        runAsGroup: 70
+        fsGroup: 70
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: bootstrap
+          image: {{ $.Values.image }}
+          command: ["/bin/sh", "/etc/freightflow/bootstrap/bootstrap.sh"]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: ["ALL"] }
+          env:
+            - { name: PGHOST, value: {{ required (printf "aws.postgres.%s.host" $db) (dig $db "host" "" $.Values.aws.postgres) | quote }} }
+            - { name: PGDATABASE, value: {{ $db }} }
+            - { name: PGSSLMODE, value: verify-full }
+            - { name: PGSSLROOTCERT, value: /etc/freightflow/rds-ca/ca.pem }
+            - { name: PGCONNECT_TIMEOUT, value: "10" }
+            - { name: FREIGHTFLOW_DB_OWNER, value: {{ $spec.owner }} }
+            - { name: FREIGHTFLOW_DB_OWNER_MANAGES_ROLES, value: {{ $spec.managesRoles | quote }} }
+          resources:
+            requests: { cpu: 50m, memory: 32Mi }
+            limits: { memory: 32Mi }
+          volumeMounts:
+            - { name: script, mountPath: /etc/freightflow/bootstrap, readOnly: true }
+            - { name: rds-ca, mountPath: /etc/freightflow/rds-ca, readOnly: true }
+            - { name: secrets, mountPath: /run/secrets, readOnly: true }
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        - name: script
+          configMap: { name: db-bootstrap }
+        - name: rds-ca
+          configMap: { name: {{ $.Values.rdsCa.configMap }}, items: [{ key: {{ $.Values.rdsCa.key }}, path: ca.pem }] }
+        - name: secrets
+          projected:
+            defaultMode: 0440
+            sources:
+              - secret: { name: {{ $db }}-db-master, items: [{ key: username, path: master_username }, { key: password, path: master_password }] }
+              - secret: { name: {{ $db }}-db-owner, items: [{ key: password, path: owner_password }] }
+        - { name: tmp, emptyDir: { medium: Memory, sizeLimit: 1Mi } }
+{{- end }}

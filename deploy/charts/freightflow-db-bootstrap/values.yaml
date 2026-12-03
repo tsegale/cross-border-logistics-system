@@ -1,0 +1,19 @@
+# psql from the image infra/postgres builds on, by digest (a multi-arch index: Graviton nodes pull arm64).
+image: postgres:17-alpine@sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73
+
+# Each database's owner. Its RDS address is the environment's aws.postgres.<db>.host (deploy/environments/<env>/aws.yaml,
+# written by scripts/aws_values.py from OpenTofu's outputs).
+databases:
+  banking: { owner: banking, managesRoles: true }
+  logistics: { owner: logistics, managesRoles: true }
+  notification: { owner: notification, managesRoles: true }
+  keycloak: { owner: keycloak, managesRoles: false }
+
+aws:
+  postgres: {}
+
+# RDS's regional roots (freightflow-platform's rds-ca ConfigMap).
+rdsCa: { configMap: rds-ca, key: ca.pem }
+
+# Where RDS is, for the egress policy: the private subnets (infra/aws/modules/network).
+dbEgressTo: []

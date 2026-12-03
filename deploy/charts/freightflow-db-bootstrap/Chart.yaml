@@ -1,0 +1,7 @@
+apiVersion: v2
+name: freightflow-db-bootstrap
+description: >-
+  Each RDS database's owner role, made by RDS's master user before the services' migrate Jobs run (ADR 0048, ADR 0051):
+  what infra/postgres/roles.sh does inside the database container on compose and kind.
+type: application
+version: 0.1.0
