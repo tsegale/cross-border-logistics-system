@@ -45,9 +45,23 @@ done
 
 # Built here, pushed, and referred to by the digest the registry answers: kind deploys by digest, as AWS does.
 declare -A DIGEST
+# A build is bounded and tried twice: a dependency download that stalls inside it otherwise holds the job to its
+# limit with no output. A failed attempt prints the tail of its log.
 build() {
-  local name="$1" context="$2"
-  docker build -q -t "${REG}/freightflow-${name}:kind" "$context" > /dev/null
+  local name="$1" context="$2" attempt buildlog
+  buildlog="$(mktemp)"
+  for attempt in 1 2; do
+    if timeout 15m docker build --progress=plain -t "${REG}/freightflow-${name}:kind" "$context" > "$buildlog" 2>&1; then
+      break
+    fi
+    log "image ${name}: build attempt ${attempt} failed or took over 15 min"
+    tail -40 "$buildlog" >&2
+    if [[ "$attempt" == 2 ]]; then
+      rm -f "$buildlog"
+      exit 1
+    fi
+  done
+  rm -f "$buildlog"
   docker push -q "${REG}/freightflow-${name}:kind" > /dev/null
   DIGEST[$name]="$(docker inspect --format '{{index .RepoDigests 0}}' "${REG}/freightflow-${name}:kind" | sed 's/.*@//')"
   log "image ${name} ${DIGEST[$name]}"
