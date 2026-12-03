@@ -1,6 +1,8 @@
 # Argo CD (chart argo-cd 10.20.4, Argo CD v3.6.4, tested on Kubernetes 1.34 to 1.37), ADR 0060. Installed once by hand
 # (docs/deployment.md), then managed by itself: deploy/argocd/staging/apps/argo-cd.yaml syncs this file.
 global:
+  # The address the UI is reached at: kubectl port-forward (docs/deployment.md), no public host.
+  domain: localhost:8443
   # Every component's own NetworkPolicy; the UI and API are reached through kubectl port-forward only.
   networkPolicy:
     create: true

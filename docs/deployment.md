@@ -1,0 +1,91 @@
+# Deploying FreightFlow to AWS
+
+Staging in eu-central-1 (Frankfurt), three zones. What is built and why: ADRs 0050 to 0060. Production is laid out
+beside staging and not applied.
+
+Nothing here is applied by CI until section 3's workflows exist; until then every step is run by a person with
+their own short-lived credentials (AWS IAM Identity Center). No credential, password or key is ever typed into a
+file in this repository, a shell history or a chat.
+
+## 0. Before anything is billed
+
+Every apply of a billable root is preceded by its cost: `infracost breakdown` over
+`infra/aws/environments/<env>` with `infracost.tfvars` (the full environment) and `scaled-down.tfvars`, using
+`infra/aws/infracost-usage.yml`. The owner decides from those two numbers.
+
+Tools: OpenTofu 1.13.11, the AWS CLI v2, kubectl, Helm 4.3.2, Python 3.
+
+## 1. State and CI roles (once per account)
+
+```sh
+cd infra/aws/bootstrap
+tofu init && tofu apply          # local state: bootstrap.tfstate, gitignored
+tofu output                      # state_bucket, state_key_arn, plan_role_arn, apply_role_arn
+```
+
+Write `infra/aws/environments/staging/backend.hcl` (gitignored) with `bucket = "<state_bucket>"` and
+`region = "eu-central-1"`. Set the GitHub variables `AWS_PLAN_ROLE_ARN` and `AWS_APPLY_ROLE_ARN` from the outputs.
+
+## 2. The environment
+
+```sh
+cd infra/aws/environments/staging
+cp terraform.tfvars.example terraform.tfvars      # gitignored: owner, budget, budget e-mails, cluster admins
+tofu init -backend-config=backend.hcl
+tofu plan -out=staging.tfplan && tofu apply staging.tfplan
+```
+
+The first apply stops at the certificate's validation until the zone is delegated: add the four `name_servers`
+outputs as NS records for `staging.freightflow` at name.com, then apply again.
+
+## 3. The two secrets an outside party issues
+
+OpenTofu creates them empty (`tofu output secrets_to_fill`); everything else is generated (ADR 0060).
+
+- `freightflow/staging/smtp`: `{"username": "...", "password": "..."}`, Amazon SES SMTP credentials for a verified
+  identity in eu-central-1 (SES console, SMTP settings). In the SES sandbox mail goes only to verified addresses.
+- `freightflow/staging/dcsa/carrier-kalahari-freight`: `{"secret": "..."}`, the Notification-Signature key agreed
+  with the carrier (ADR 0037).
+
+Put each from a file only you can read, then delete the file:
+
+```sh
+aws secretsmanager put-secret-value --secret-id freightflow/staging/smtp --secret-string file://smtp.json
+```
+
+## 4. The environment's addresses into git
+
+```sh
+tofu output -json > /tmp/staging-outputs.json
+python scripts/aws_values.py staging /tmp/staging-outputs.json     # writes deploy/environments/staging/aws.yaml
+```
+
+Commit `aws.yaml` (addresses and ARNs only, no secret). `deploy/check-environment.sh staging` must pass.
+
+## 5. Argo CD, then everything else from git
+
+```sh
+aws eks update-kubeconfig --name freightflow-staging --region eu-central-1
+helm install argo-cd argo-cd --repo https://argoproj.github.io/argo-helm --version 10.20.4 \
+  --namespace argocd --create-namespace -f deploy/argocd/argo-cd.yaml
+kubectl apply -f deploy/argocd/project.yaml -f deploy/argocd/staging/root.yaml
+```
+
+Argo CD then syncs in waves (ADR 0060): itself, the operators, the platform and the secrets, each database's owner
+role, Keycloak, and the services, each after its migrate Job. Watch it with
+`kubectl -n argocd port-forward svc/argo-cd-argocd-server 8443:443`; the initial admin password is in the
+`argocd-initial-admin-secret` Secret, read it with kubectl and do not copy it anywhere.
+
+First sync, check once: every `*-db-bootstrap` Job completed. If one fails on `GRANT pg_monitor`, RDS's master user
+lacks ADMIN on `pg_monitor` (ADR 0060's open point); record what RDS gives and adjust the bootstrap.
+
+## 6. A deploy
+
+Promotion is a commit: the new image index's digest (CI's `image-<service>` artifact on main) in
+`deploy/environments/staging/<service>.yaml`. Argo CD applies it; reverting the commit rolls it back.
+
+## 7. Taking staging down
+
+Delete the Applications (`kubectl -n argocd delete application staging`, which prunes everything it made), then
+`tofu destroy`. Backup recovery points stay in their locked vaults until their minimum retention (ADR 0056), and
+Kafka's volumes are kept (`reclaimPolicy: Retain`) until deleted by hand.
