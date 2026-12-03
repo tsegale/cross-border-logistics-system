@@ -74,6 +74,14 @@ public final class TestIssuer {
      * from this JVM's test CA in the agent's layout (ADR 0039).
      */
     private static GenericContainer<?> redis() {
+        return redis(new String[0]);
+    }
+
+    /**
+     * A Redis (or Valkey) as infra/redis/start.sh runs it: TLS with a certificate from the test CA, no client
+     * certificate asked for. {@code serverArgs} go to the server after start.sh's own, such as ACL users.
+     */
+    public static GenericContainer<?> redis(String... serverArgs) {
         TestCertificates.Identity redis = TestCertificates.issue("redis");
         // -Dfreightflow.test.redis-image=<image> runs the same tests on another server: CI runs the rate limiter's on
         // the Valkey that ElastiCache runs in the cloud (ADR 0055).
@@ -86,6 +94,7 @@ public final class TestIssuer {
                 .withCopyToContainer(Transferable.of(TestCertificates.caPem(), 0644), "/tls/ca.pem")
                 .withCreateContainerCmdModifier(cmd -> cmd.withUser("999:1000")
                         .withEntrypoint("sh", "/etc/freightflow/redis/start.sh"))
+                .withCommand(serverArgs)
                 .withExposedPorts(6379)
                 .waitingFor(Wait.forLogMessage(".*Ready to accept connections.*", 1));
     }

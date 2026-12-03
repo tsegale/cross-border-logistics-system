@@ -46,7 +46,7 @@ jobs:
         if: matrix.service == 'api-gateway'
         run: >-
           ./mvnw -B -ntp -s ../.github/maven-settings.xml test -Djacoco.skip=true
-          -Dtest='RateLimitTest,RateLimitRedisDownTest,CarrierWebhookLimitsTest'
+          -Dtest='RateLimitTest,RateLimitRedisDownTest,CarrierWebhookLimitsTest,RateLimitAuthTest*'
           -Dfreightflow.test.redis-image=valkey/valkey:9.1-alpine@sha256:56729e68bdda139cbd3f6a2538683dc3523325fc5711ea1a379938f1b37893f0
         working-directory: ${{ matrix.service }}
 

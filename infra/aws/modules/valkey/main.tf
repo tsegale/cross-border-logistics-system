@@ -50,13 +50,14 @@ resource "aws_elasticache_user" "default" {
   }
 }
 
-# What the gateway does: RedisRateLimiter's script on its `request_rate_limiter.{id}.*` keys, the warm-up's PING,
-# Spring Boot's health check (INFO) and Lettuce's connection commands (HELLO, CLIENT SETNAME); nothing administrative.
+# What the gateway does: RedisRateLimiter's script on its `request_rate_limiter.{id}.*` keys (the script also calls
+# TIME), the warm-up's PING, Spring Boot's health check (INFO) and Lettuce's connection commands (HELLO, CLIENT
+# SETNAME); nothing administrative. RateLimitAuthTest runs the gateway against exactly this ACL.
 resource "aws_elasticache_user" "gateway" {
   user_id       = "${var.name}-api-gateway"
   user_name     = "api-gateway"
   engine        = "valkey"
-  access_string = "on ~request_rate_limiter.* +@read +@write +@scripting +@connection +info -@dangerous"
+  access_string = "on ~request_rate_limiter.* +@read +@write +@scripting +@connection +info +time -@dangerous"
   authentication_mode {
     type      = "password"
     passwords = [random_password.gateway.result]

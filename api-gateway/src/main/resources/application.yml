@@ -19,6 +19,9 @@ spring:
     context-propagation: auto
   application:
     name: api-gateway
+  # Secrets as files (ADR 0019): on AWS, the rate limiter's password (ADR 0055); nothing on the laptop.
+  config:
+    import: optional:configtree:/run/secrets/
   # The internal CA's root (ADR 0039): /tls/ca.pem in the container, a test CA's in the tests.
   ssl:
     bundle:
@@ -56,9 +59,14 @@ spring:
     redis:
       host: ${REDIS_HOST:127.0.0.1}
       port: ${REDIS_PORT:6379}
-      # TLS only (infra/redis/start.sh), the server verified against the internal CA's root.
+      # A named user on ElastiCache for Valkey (ADR 0055); none on the laptop's Redis.
+      username: ${REDIS_USERNAME:}
+      password: ${redis_password:}
+      # TLS only. The laptop's Redis has a certificate from the internal CA (the internal bundle); ElastiCache's is
+      # Amazon's, which the JVM's own trust store verifies: REDIS_SSL_BUNDLE empty there.
       ssl:
-        bundle: internal
+        enabled: true
+        bundle: ${REDIS_SSL_BUNDLE:internal}
       # Bounds what a slow Redis adds to a money-moving request; a Redis that is down is rejected at once.
       timeout: ${REDIS_TIMEOUT:1s}
   cloud:
