@@ -1,0 +1,32 @@
+environment: staging
+image:
+  # Promoted by digest (ADR 0060): a commit that changes this line is the deploy.
+  digest: sha256:PROMOTED
+replicas: 2
+autoscaling:
+  enabled: true
+env:
+  LOGISTICS_DB_URL: "jdbc:postgresql://{{ .Values.aws.postgres.logistics.host }}:5432/logistics?sslmode=verify-full&sslrootcert=/etc/freightflow/rds-ca/ca.pem"
+  KEYCLOAK_ISSUER_URI: https://api.staging.freightflow.mrparata.codes/realms/freightflow
+  KEYCLOAK_JWK_SET_URI: https://keycloak-service:8443/realms/freightflow/protocol/openid-connect/certs
+  KEYCLOAK_TOKEN_URI: https://keycloak-service:8443/realms/freightflow/protocol/openid-connect/token
+  KAFKA_BOOTSTRAP_SERVERS: freightflow-kafka-bootstrap:9093
+  # The carrier pushes its signed DCSA events through the gateway (ADR 0037); nothing is polled, and a real carrier's
+  # certificate is public: the JVM's roots.
+  DCSA_KALAHARI_MODE: PUSH
+  DCSA_SSL_BUNDLE: ""
+migrate:
+  env:
+    LOGISTICS_DB_URL: "jdbc:postgresql://{{ .Values.aws.postgres.logistics.host }}:5432/logistics?sslmode=verify-full&sslrootcert=/etc/freightflow/rds-ca/ca.pem"
+    LOGISTICS_DB_USER: logistics
+extraVolumes:
+  - name: rds-ca
+    configMap: { name: rds-ca }
+extraVolumeMounts:
+  - { name: rds-ca, mountPath: /etc/freightflow/rds-ca, readOnly: true }
+networkPolicy:
+  extraEgress:
+    - to: [{ ipBlock: { cidr: 10.40.0.0/20 } }, { ipBlock: { cidr: 10.40.16.0/20 } }, { ipBlock: { cidr: 10.40.32.0/20 } }]
+      ports: [{ port: 5432, protocol: TCP }]
+    - to: [{ podSelector: { matchLabels: { app: keycloak } } }]
+      ports: [{ port: 8443, protocol: TCP }]

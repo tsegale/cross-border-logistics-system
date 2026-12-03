@@ -1,0 +1,16 @@
+# The staging VPC's layout (infra/aws/modules/network, vpc_cidr 10.40.0.0/16): RDS and ElastiCache are in the three
+# private /20 subnets; anything outside the VPC goes out through the NAT gateway. Read by every Application, so a
+# policy names an address range once. YAML anchors do not cross files, hence the values the charts read below.
+network:
+  privateSubnets: &private
+    - { ipBlock: { cidr: 10.40.0.0/20 } }
+    - { ipBlock: { cidr: 10.40.16.0/20 } }
+    - { ipBlock: { cidr: 10.40.32.0/20 } }
+  # The internet, not the VPC, other private ranges or the instance metadata service.
+  internet: &internet
+    - ipBlock:
+        cidr: 0.0.0.0/0
+        except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16]
+
+# freightflow-keycloak and freightflow-db-bootstrap: RDS by address.
+dbEgressTo: *private

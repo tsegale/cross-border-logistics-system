@@ -1,0 +1,11 @@
+# Two instances, one per zone (ADR 0059), on RDS. The image is promoted by digest (deploy/argocd, ADR 0060).
+image: ghcr.io/tsegale/freightflow-keycloak@sha256:PROMOTED
+instances: 2
+hostname: https://api.staging.freightflow.mrparata.codes
+db:
+  host: "{{ .Values.aws.postgres.keycloak.host }}"
+  caSecret: ""
+  caConfigMap: rds-ca
+  caKey: ca.pem
+topologySpread:
+  whenUnsatisfiable: DoNotSchedule

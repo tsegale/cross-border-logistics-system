@@ -1,0 +1,32 @@
+environment: staging
+image:
+  # Promoted by digest (ADR 0060): a commit that changes this line is the deploy.
+  digest: sha256:PROMOTED
+replicas: 2
+autoscaling:
+  enabled: true
+env:
+  BANKING_DB_URL: "jdbc:postgresql://{{ .Values.aws.postgres.banking.host }}:5432/banking?sslmode=verify-full&sslrootcert=/etc/freightflow/rds-ca/ca.pem"
+  KEYCLOAK_ISSUER_URI: https://api.staging.freightflow.mrparata.codes/realms/freightflow
+  KEYCLOAK_JWK_SET_URI: https://keycloak-service:8443/realms/freightflow/protocol/openid-connect/certs
+  KAFKA_BOOTSTRAP_SERVERS: freightflow-kafka-bootstrap:9093
+  # The ECB's and the Bank of Namibia's published rates themselves (ADR 0034), through the NAT gateway, checked against
+  # the JVM's public roots: the application's defaults for ECB_BASE_URL, BON_RATES_URL and REFERENCE_RATES_SSL_BUNDLE.
+migrate:
+  env:
+    BANKING_DB_URL: "jdbc:postgresql://{{ .Values.aws.postgres.banking.host }}:5432/banking?sslmode=verify-full&sslrootcert=/etc/freightflow/rds-ca/ca.pem"
+    BANKING_DB_USER: banking
+extraVolumes:
+  - name: rds-ca
+    configMap: { name: rds-ca }
+extraVolumeMounts:
+  - { name: rds-ca, mountPath: /etc/freightflow/rds-ca, readOnly: true }
+networkPolicy:
+  extraEgress:
+    - to: [{ ipBlock: { cidr: 10.40.0.0/20 } }, { ipBlock: { cidr: 10.40.16.0/20 } }, { ipBlock: { cidr: 10.40.32.0/20 } }]
+      ports: [{ port: 5432, protocol: TCP }]
+    - to: [{ podSelector: { matchLabels: { app: keycloak } } }]
+      ports: [{ port: 8443, protocol: TCP }]
+    # The reference-rate APIs, outside the VPC only.
+    - to: [{ ipBlock: { cidr: 0.0.0.0/0, except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16] } }]
+      ports: [{ port: 443, protocol: TCP }]

@@ -1,0 +1,8 @@
+# Three brokers, one per zone (ADR 0054), on encrypted gp3 the EBS CSI driver creates in the broker's zone.
+aws:
+  enabled: true
+kafka:
+  replicas: 3
+  storage:
+    size: 20Gi
+    class: gp3-encrypted

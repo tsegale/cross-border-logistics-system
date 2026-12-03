@@ -1,0 +1,23 @@
+environment: staging
+image:
+  # Promoted by digest (ADR 0060): a commit that changes this line is the deploy.
+  digest: sha256:PROMOTED
+replicas: 2
+autoscaling:
+  enabled: true
+env:
+  KEYCLOAK_SERVICE_URI: https://keycloak-service:8443
+  KEYCLOAK_ISSUER_URI: https://api.staging.freightflow.mrparata.codes/realms/freightflow
+  KEYCLOAK_JWK_SET_URI: https://keycloak-service:8443/realms/freightflow/protocol/openid-connect/certs
+  # ElastiCache for Valkey as its own user (ADR 0055); its certificate is Amazon's, checked against the JVM's roots.
+  REDIS_HOST: "{{ .Values.aws.valkey.host }}"
+  REDIS_USERNAME: api-gateway
+  REDIS_SSL_BUNDLE: ""
+secrets:
+  - { secret: api-gateway-redis, key: password, file: redis_password }
+networkPolicy:
+  extraEgress:
+    - to: [{ ipBlock: { cidr: 10.40.0.0/20 } }, { ipBlock: { cidr: 10.40.16.0/20 } }, { ipBlock: { cidr: 10.40.32.0/20 } }]
+      ports: [{ port: 6379, protocol: TCP }]
+    - to: [{ podSelector: { matchLabels: { app: keycloak } } }]
+      ports: [{ port: 8443, protocol: TCP }]

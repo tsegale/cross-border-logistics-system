@@ -1,0 +1,40 @@
+environment: staging
+image:
+  # Promoted by digest (ADR 0060): a commit that changes this line is the deploy.
+  digest: sha256:PROMOTED
+replicas: 2
+env:
+  NOTIFICATION_DB_URL: "jdbc:postgresql://{{ .Values.aws.postgres.notification.host }}:5432/notification?sslmode=verify-full&sslrootcert=/etc/freightflow/rds-ca/ca.pem"
+  KEYCLOAK_ISSUER_URI: https://api.staging.freightflow.mrparata.codes/realms/freightflow
+  KEYCLOAK_JWK_SET_URI: https://keycloak-service:8443/realms/freightflow/protocol/openid-connect/certs
+  KAFKA_BOOTSTRAP_SERVERS: freightflow-kafka-bootstrap:9093
+  # Amazon SES's SMTP endpoint for the region, STARTTLS on 587, its public certificate checked against the JVM's roots
+  # by name (MailTrustTest). The login is SES's SMTP credentials, filled by hand into Secrets Manager.
+  SMTP_HOST: email-smtp.eu-central-1.amazonaws.com
+  SMTP_PORT: "587"
+  SMTP_SSL_BUNDLE: ""
+  # Resolved by Spring from the config tree's smtp_username file.
+  SMTP_USERNAME: "${smtp_username}"
+secrets:
+  - { secret: notification-db-app, key: password, file: notification_db_app_password }
+  - { secret: smtp, key: username, file: smtp_username }
+  - { secret: smtp, key: password, file: smtp_password }
+  - { secret: notification, key: password, file: kafka_password }
+migrate:
+  env:
+    NOTIFICATION_DB_URL: "jdbc:postgresql://{{ .Values.aws.postgres.notification.host }}:5432/notification?sslmode=verify-full&sslrootcert=/etc/freightflow/rds-ca/ca.pem"
+    NOTIFICATION_DB_USER: notification
+extraVolumes:
+  - name: rds-ca
+    configMap: { name: rds-ca }
+extraVolumeMounts:
+  - { name: rds-ca, mountPath: /etc/freightflow/rds-ca, readOnly: true }
+networkPolicy:
+  extraEgress:
+    - to: [{ ipBlock: { cidr: 10.40.0.0/20 } }, { ipBlock: { cidr: 10.40.16.0/20 } }, { ipBlock: { cidr: 10.40.32.0/20 } }]
+      ports: [{ port: 5432, protocol: TCP }]
+    - to: [{ podSelector: { matchLabels: { app: keycloak } } }]
+      ports: [{ port: 8443, protocol: TCP }]
+    # SES, outside the VPC only.
+    - to: [{ ipBlock: { cidr: 0.0.0.0/0, except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16] } }]
+      ports: [{ port: 587, protocol: TCP }]

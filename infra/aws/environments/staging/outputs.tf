@@ -48,3 +48,17 @@ output "secrets_to_fill" {
   description = "Secrets Manager secrets the operator puts a value in after the first apply (docs/deployment.md)."
   value       = module.app_secrets.filled_by_hand
 }
+
+output "kms_key_arn" {
+  description = "The environment's key: Kafka's storage class encrypts its volumes with it."
+  value       = module.kms.key_arn
+}
+
+output "secrets_prefix" {
+  description = "Where External Secrets reads the application's secrets (ADR 0060)."
+  value       = module.app_secrets.prefix
+}
+
+output "region" {
+  value = var.region
+}
