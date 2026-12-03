@@ -1,5 +1,5 @@
 # Two instances, one per zone (ADR 0059), on RDS. The image is promoted by digest (deploy/argocd, ADR 0060).
-image: ghcr.io/tsegale/freightflow-keycloak@sha256:PROMOTED
+image: ghcr.io/tsegale/freightflow-keycloak@sha256:9f62841e7d771682a98fe59d5c8df33606361a19b896be21499276062b2b30d0
 instances: 2
 hostname: https://api.staging.freightflow.mrparata.codes
 db:

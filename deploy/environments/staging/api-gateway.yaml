@@ -1,7 +1,7 @@
 environment: staging
 image:
   # Promoted by digest (ADR 0060): a commit that changes this line is the deploy.
-  digest: sha256:PROMOTED
+  digest: sha256:e3a538411be7b38fbb2d7377b0743bb08d4f1e5f87ab4dc433947a56767280fc
 replicas: 2
 autoscaling:
   enabled: true

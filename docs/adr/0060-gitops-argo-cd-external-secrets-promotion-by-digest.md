@@ -67,9 +67,10 @@ and what runs must be exactly the image CI built, scanned and signed.
 
 ## Consequences
 - Nothing is applied to a cluster except from `main`; an emergency change is a commit too.
-- Until the first apply, `aws.yaml` holds placeholders (`.invalid` hosts, a zero account) that resolve nowhere. Until
-  the first multi-arch images are promoted, the environment files hold `sha256:PROMOTED`, which the check refuses:
-  staging cannot be synced with an image CI did not publish.
+- Until the first apply, `aws.yaml` holds placeholders (`.invalid` hosts, a zero account) that resolve nowhere.
+- The first promotion is the multi-arch indexes main published at eabcd08 (linux/amd64 and linux/arm64, signed and
+  verified by the default-stack job); a placeholder or a tag instead of a digest fails the check, so staging cannot
+  be synced with an image CI did not publish.
 - A rotated database password reaches a running service on its next restart (the config tree is read at start).
 - An RDS master user without ADMIN on `pg_monitor` would fail the bootstrap Job visibly; it is checked on the first
   sync and recorded in docs/deployment.md.
