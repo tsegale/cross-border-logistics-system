@@ -372,6 +372,9 @@ jobs:
       # it when the policy expects another signer. After the smoke test, so the stack it ran is untouched.
       - name: Signed images only, at admission
         run: deploy/kind/admission-test.sh
+      # notification-service scales on its Kafka lag: KEDA must read it as the service's own user over TLS.
+      - name: KEDA reads the consumers' lag
+        run: deploy/kind/keda-test.sh
       - name: Collect the cluster's state when anything failed
         if: failure()
         run: |

@@ -66,3 +66,4 @@ Format: [Michael Nygard's template](https://cognitect.com/blog/2011/11/15/docume
 | [0059](0059-keycloak-on-kubernetes-operator-two-instances.md) | Keycloak on Kubernetes: the Operator, two instances across zones | Accepted |
 | [0060](0060-gitops-argo-cd-external-secrets-promotion-by-digest.md) | GitOps: Argo CD, External Secrets, and promotion by digest | Accepted |
 | [0061](0061-signed-images-enforced-at-admission.md) | Signed images enforced at admission, with Kyverno | Accepted |
+| [0063](0063-scaling-cpu-for-http-kafka-lag-for-consumers.md) | Scaling: CPU for the HTTP services, Kafka lag for the consumer | Accepted |

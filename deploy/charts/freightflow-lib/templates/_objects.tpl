@@ -13,6 +13,10 @@
 ---
 {{ include "freightflow.hpa" . }}
 {{- end }}
+{{- if .Values.keda.enabled }}
+---
+{{ include "freightflow.keda" . }}
+{{- end }}
 ---
 {{ include "freightflow.networkPolicy" . }}
 {{- if .Values.migrate.enabled }}
@@ -249,4 +253,69 @@ spec:
         {{- with .Values.extraVolumes }}
         {{- toYaml . | nindent 8 }}
         {{- end }}
+{{- end }}
+
+{{/* KEDA on Kafka consumer lag (section 2): a consumer scales with the events waiting for it, not with its CPU. One
+     trigger per topic its group reads; KEDA reads the lag as the service's own Kafka user (Describe on its group and
+     topics, ADR 0022), over SCRAM and TLS verified against the internal root. Replicas stay at or under the topics'
+     partitions: a seventh consumer of six partitions would idle. */}}
+{{- define "freightflow.keda" -}}
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ .Values.name }}-keda-kafka
+  labels:
+    {{- include "freightflow.labels" . | nindent 4 }}
+type: Opaque
+stringData:
+  # Not secrets: KEDA's TriggerAuthentication reads every parameter from a Secret. The password is Strimzi's.
+  username: {{ .Values.keda.kafkaUser }}
+  sasl: scram_sha512
+  tls: enable
+---
+apiVersion: keda.sh/v1alpha1
+kind: TriggerAuthentication
+metadata:
+  name: {{ .Values.name }}-kafka
+  labels:
+    {{- include "freightflow.labels" . | nindent 4 }}
+spec:
+  secretTargetRef:
+    - { parameter: sasl, name: {{ .Values.name }}-keda-kafka, key: sasl }
+    - { parameter: username, name: {{ .Values.name }}-keda-kafka, key: username }
+    - { parameter: password, name: {{ .Values.keda.kafkaUser }}, key: password }
+    - { parameter: tls, name: {{ .Values.name }}-keda-kafka, key: tls }
+    - { parameter: ca, name: {{ .Values.name }}-tls, key: ca.crt }
+---
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: {{ .Values.name }}
+  labels:
+    {{- include "freightflow.labels" . | nindent 4 }}
+spec:
+  scaleTargetRef:
+    name: {{ .Values.name }}
+  minReplicaCount: {{ .Values.keda.minReplicas }}
+  maxReplicaCount: {{ .Values.keda.maxReplicas }}
+  pollingInterval: 15
+  cooldownPeriod: 300
+  advanced:
+    horizontalPodAutoscalerConfig:
+      behavior:
+        scaleDown:
+          stabilizationWindowSeconds: 300
+  triggers:
+    {{- range .Values.keda.topics }}
+    - type: kafka
+      authenticationRef:
+        name: {{ $.Values.name }}-kafka
+      metadata:
+        bootstrapServers: {{ tpl $.Values.keda.bootstrapServers $ }}
+        consumerGroup: {{ $.Values.keda.consumerGroup }}
+        topic: {{ . }}
+        lagThreshold: {{ $.Values.keda.lagThreshold | quote }}
+        activationLagThreshold: "1"
+        offsetResetPolicy: earliest
+    {{- end }}
 {{- end }}

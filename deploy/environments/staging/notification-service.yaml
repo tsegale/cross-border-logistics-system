@@ -2,7 +2,9 @@ environment: staging
 image:
   # Promoted by digest (ADR 0060): a commit that changes this line is the deploy.
   digest: sha256:9ed182313277103251a0d96b8d9ed9d350552c3e1eb0c3bb64a8f88f0520c826
-replicas: 2
+# Two to six replicas on its Kafka lag (KEDA, the chart's keda block).
+keda:
+  enabled: true
 env:
   NOTIFICATION_DB_URL: "jdbc:postgresql://{{ .Values.aws.postgres.notification.host }}:5432/notification?sslmode=verify-full&sslrootcert=/etc/freightflow/rds-ca/ca.pem"
   KEYCLOAK_ISSUER_URI: https://api.staging.freightflow.mrparata.codes/realms/freightflow

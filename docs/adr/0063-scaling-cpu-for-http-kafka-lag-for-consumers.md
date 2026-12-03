@@ -1,0 +1,34 @@
+# 63. Scaling: CPU for the HTTP services, Kafka lag for the consumer
+
+Date: 2026-12-03 · Status: Accepted · Phase 8, section 2
+
+## Context
+The gateway, banking and logistics serve HTTP; their load shows as CPU. notification-service is a Kafka consumer: its
+work is the events waiting in its group, and its CPU stays low while the backlog grows (it waits on SMTP). An HPA on
+CPU would not add a consumer when one is needed.
+
+## Sources, checked 2026-12-03
+- KEDA 2.21.1 (2026-11-15), chart `keda` 2.21.1 from `https://kedacore.github.io/charts`.
+- KEDA documentation, Apache Kafka scaler (2.21): `lagThreshold` is the target lag per replica; without
+  `allowIdleConsumers` replicas never exceed the topic's partitions; `sasl: scram_sha512`, `tls: enable` and `ca`
+  from a TriggerAuthentication.
+- The topics notification-service reads, `freightflow.hold.v1` and `freightflow.shipment.v1`, have six partitions each
+  (`EventTopics` in banking and logistics).
+
+## Decision
+- **HTTP services: an HPA on CPU** (70 %), two to six replicas, as the charts already have.
+- **notification-service: KEDA on consumer lag**, one Kafka trigger per topic its group reads, two to six replicas
+  (two for the zones, six for the partitions), one replica per 50 events waiting, scaled down after five quiet
+  minutes. KEDA reads the lag as notification's own Kafka user (Describe on its group and topics already granted,
+  ADR 0022) over SCRAM and TLS verified against the internal root; Kafka's listener admits KEDA's operator by
+  namespace and label, nothing more.
+- **Whoever scales owns the count**: the Deployment leaves `replicas` out when an HPA or KEDA manages it, so Argo CD's
+  self-heal never fights the autoscaler.
+- **Tested on kind in CI** (`deploy/kind/keda-test.sh`): the ScaledObject must turn Ready and the external metrics
+  API must answer with a lag for each topic, which needs the password, the CA and the ACLs all right.
+
+## Consequences
+- A scale-up under a real backlog is shown in section 5's load runs on staging, not on kind, where the consumer
+  drains a burst faster than KEDA's 15 s polling.
+- The outbox relays (banking, logistics) scale with their services' HPAs; that several relays stay correct together
+  rests on their lease-based claims (ADR 0025), shown under load in section 5.

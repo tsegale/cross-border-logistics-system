@@ -56,6 +56,9 @@ configs:
     kyverno:
       url: https://kyverno.github.io/kyverno/
       type: helm
+    keda:
+      url: https://kedacore.github.io/charts
+      type: helm
 
 # Single sign-on comes later; notifications are not used.
 dex:

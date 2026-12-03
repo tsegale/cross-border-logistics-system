@@ -14,6 +14,7 @@ spec:
     - https://charts.external-secrets.io
     - https://argoproj.github.io/argo-helm
     - https://kyverno.github.io/kyverno/
+    - https://kedacore.github.io/charts
   destinations:
     - { server: https://kubernetes.default.svc, namespace: argocd }
     - { server: https://kubernetes.default.svc, namespace: cert-manager }
@@ -21,6 +22,9 @@ spec:
     - { server: https://kubernetes.default.svc, namespace: keycloak-operator }
     - { server: https://kubernetes.default.svc, namespace: external-secrets }
     - { server: https://kubernetes.default.svc, namespace: kyverno }
+    - { server: https://kubernetes.default.svc, namespace: keda }
+    # KEDA's metrics adapter answers for the external metrics API from its namespace.
+    - { server: https://kubernetes.default.svc, namespace: kube-system }
     - { server: https://kubernetes.default.svc, namespace: freightflow }
   # Cluster-scoped kinds the operators and the platform chart create; nothing else at cluster scope.
   clusterResourceWhitelist:
@@ -34,5 +38,6 @@ spec:
     - { group: external-secrets.io, kind: ClusterSecretStore }
     - { group: storage.k8s.io, kind: StorageClass }
     - { group: policies.kyverno.io, kind: ImageValidatingPolicy }
+    - { group: apiregistration.k8s.io, kind: APIService }
   orphanedResources:
     warn: true

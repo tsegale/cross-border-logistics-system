@@ -92,8 +92,8 @@ spec:
         tls: true
         authentication:
           type: scram-sha-512
-        # Strimzi writes the listener's network policy: only the services, the collector and the brokers themselves
-        # (the smoke test's replay runs in a broker pod) may connect.
+        # Strimzi writes the listener's network policy: only the services, the collector, the brokers themselves (the
+        # smoke test's replay runs in a broker pod) and KEDA's operator may connect.
         networkPolicyPeers:
           - podSelector:
               matchExpressions:
@@ -103,6 +103,11 @@ spec:
           - podSelector:
               matchLabels:
                 strimzi.io/cluster: {{ $name }}
+          # KEDA's operator reads the consumers' lag (notification-service's ScaledObject).
+          - namespaceSelector:
+              matchLabels: { kubernetes.io/metadata.name: keda }
+            podSelector:
+              matchLabels: { app.kubernetes.io/name: keda-operator }
         configuration:
           brokerCertChainAndKey:
             secretName: {{ $name }}-kafka-listener

@@ -9,6 +9,17 @@ image:
 
 # A Kafka consumer: KEDA scales it on its consumer groups' lag (deploy/platform), not on CPU.
 replicas: 2
+# A consumer scales with its Kafka lag, not its CPU (section 2): KEDA, two to six replicas (six partitions per topic),
+# one more for every 50 events waiting. kind runs one replica without it.
+keda:
+  enabled: false
+  minReplicas: 2
+  maxReplicas: 6
+  lagThreshold: 50
+  consumerGroup: notification-service
+  kafkaUser: notification
+  bootstrapServers: freightflow-kafka-bootstrap:9093
+  topics: [freightflow.hold.v1, freightflow.shipment.v1]
 autoscaling:
   enabled: false
   minReplicas: 2

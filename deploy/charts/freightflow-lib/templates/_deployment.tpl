@@ -6,7 +6,8 @@ metadata:
   labels:
     {{- include "freightflow.labels" . | nindent 4 }}
 spec:
-  {{- if not .Values.autoscaling.enabled }}
+  {{- /* An HPA, or KEDA's, owns the count when either scales the service. */}}
+  {{- if not (or .Values.autoscaling.enabled .Values.keda.enabled) }}
   replicas: {{ .Values.replicas }}
   {{- end }}
   revisionHistoryLimit: 5

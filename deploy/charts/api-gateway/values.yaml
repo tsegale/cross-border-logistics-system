@@ -12,6 +12,9 @@ image:
 
 replicas: 2
 # CPU-bound under load (docs/benchmarks/knee.md): scaled on CPU.
+# KEDA scales the Kafka consumers (notification-service); this service scales on CPU.
+keda:
+  enabled: false
 autoscaling:
   enabled: true
   minReplicas: 2
