@@ -203,6 +203,10 @@ spring:
                 - Path=/realms/**,/resources/**
 
 freightflow:
+  # Peers whose X-Forwarded-For is believed, and then only its last entry (ClientAddress, ADR 0057): the load
+  # balancer's subnets on AWS. None on the laptop and in CI, where the TCP peer is the client.
+  edge:
+    trusted-proxies: ${GATEWAY_TRUSTED_PROXIES:}
   gateway:
     max-request-size: ${GATEWAY_MAX_REQUEST_SIZE:1MB}
     # A carrier's notification is an array of DCSA events; 256 KB is hundreds of them (ADR 0041).
