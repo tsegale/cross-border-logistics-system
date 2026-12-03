@@ -91,9 +91,10 @@ spring:
     username: ${SMTP_USERNAME:freightflow}
     password: ${smtp_password:${SMTP_PASSWORD:}}
     # With SMTP_STARTTLS (compose, and every real relay): STARTTLS required, the server verified against the internal
-    # root by name through the bundle's socket factory (ADR 0040). The login goes only inside TLS.
+    # root by name through the bundle's socket factory (ADR 0040). The login goes only inside TLS. On AWS the relay is
+    # Amazon SES, whose certificate is public: SMTP_SSL_BUNDLE blank leaves the JVM's roots, still checked by name.
     ssl:
-      bundle: internal
+      bundle: ${SMTP_SSL_BUNDLE:internal}
     properties:
       mail.smtp.auth: true
       mail.smtp.starttls.enable: ${SMTP_STARTTLS:false}
