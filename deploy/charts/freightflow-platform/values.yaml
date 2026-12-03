@@ -22,3 +22,11 @@ kafka:
 ca:
   # The internal CA's own lifetime; the certificates it issues last 24 h (the services' charts).
   duration: 87600h
+
+# On AWS: RDS's roots as the rds-ca ConfigMap, and the encrypted storage class Kafka claims (kafka.storage.class).
+aws:
+  enabled: false
+  region: eu-central-1
+  # kmsKeyArn: the environment's key, from its aws.yaml (scripts/aws_values.py).
+  storageClass:
+    name: gp3-encrypted

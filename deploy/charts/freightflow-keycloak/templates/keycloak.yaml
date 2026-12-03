@@ -29,7 +29,7 @@ spec:
   startOptimized: true
   db:
     vendor: postgres
-    host: {{ .Values.db.host }}
+    host: {{ tpl .Values.db.host . }}
     database: {{ .Values.db.database }}
     usernameSecret: {{ toJson .Values.db.usernameSecret }}
     passwordSecret: {{ toJson .Values.db.passwordSecret }}
@@ -79,8 +79,13 @@ spec:
           - { name: data, emptyDir: { medium: Memory, sizeLimit: 64Mi } }
           - { name: tmp, emptyDir: { medium: Memory, sizeLimit: 64Mi } }
           - name: db-ca
+            {{- if .Values.db.caConfigMap }}
+            configMap:
+              name: {{ .Values.db.caConfigMap }}
+            {{- else }}
             secret:
               secretName: {{ .Values.db.caSecret }}
+            {{- end }}
               items: [{ key: {{ .Values.db.caKey }}, path: ca.pem }]
 ---
 # The gateway and the services reach Keycloak on 8443; the instances reach each other for the clustered caches. The

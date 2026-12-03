@@ -68,9 +68,10 @@ spec:
               value: {{ .Values.javaOpts | quote }}
             - name: DEPLOYMENT_ENVIRONMENT
               value: {{ .Values.environment | quote }}
+            {{- /* Rendered as templates: an environment's addresses come from its aws.yaml (deploy/environments). */}}
             {{- range $key, $value := .Values.env }}
             - name: {{ $key }}
-              value: {{ $value | quote }}
+              value: {{ tpl (toString $value) $ | quote }}
             {{- end }}
           resources:
             # Memory request = limit: the JVM sizes its heap from the limit (ADR 0029), so it must always have it.

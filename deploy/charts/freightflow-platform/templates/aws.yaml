@@ -1,0 +1,29 @@
+{{- /* On AWS only (aws.enabled): what the cluster needs from the account, beside the operators. */ -}}
+{{- if .Values.aws.enabled }}
+# RDS's roots for the region (truststore.pki.rds.amazonaws.com, ADR 0051): every client of RDS verifies the server's
+# chain and name against them (sslmode=verify-full), the services, Keycloak and the bootstrap Job alike.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: rds-ca
+  annotations:
+    argocd.argoproj.io/sync-wave: "-10"
+data:
+  ca.pem: |
+    {{- .Files.Get (printf "files/rds-ca/%s-bundle.pem" .Values.aws.region) | required (printf "no RDS bundle for %s in files/rds-ca" .Values.aws.region) | nindent 4 }}
+---
+# Kafka's volumes (ADR 0054): gp3, encrypted with the environment's key, created in the zone of the pod that claims
+# them, and kept when a claim is deleted, so a broker's log outlives a mistaken delete.
+apiVersion: storage.k8s.io/v1
+kind: StorageClass
+metadata:
+  name: {{ .Values.aws.storageClass.name }}
+provisioner: ebs.csi.aws.com
+volumeBindingMode: WaitForFirstConsumer
+allowVolumeExpansion: true
+reclaimPolicy: Retain
+parameters:
+  type: gp3
+  encrypted: "true"
+  kmsKeyId: {{ required "aws.kmsKeyArn" .Values.aws.kmsKeyArn | quote }}
+{{- end }}

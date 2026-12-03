@@ -11,6 +11,8 @@ db:
   database: keycloak
   # Root CA file for the JDBC connection (sslmode=verify-full): the internal CA on kind, the RDS bundle on AWS.
   caSecret: keycloak-tls
+  # Or a ConfigMap (RDS's public roots, freightflow-platform's rds-ca), which then wins over caSecret.
+  caConfigMap: ""
   caKey: ca.crt
   usernameSecret: { name: keycloak-db-owner, key: username }
   passwordSecret: { name: keycloak-db-owner, key: password }
