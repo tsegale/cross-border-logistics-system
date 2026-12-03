@@ -408,6 +408,22 @@ jobs:
             echo "::endgroup::"
           done
 
+  # ADR 0060: what Argo CD would apply to staging, rendered from each Application's own value files: every image pinned
+  # by a real digest, every manifest valid against Kubernetes' and the operators' schemas (strict).
+  environments:
+    name: Staging renders, images by digest
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install Helm, checked against its published SHA-256
+        run: |
+          curl -fsSLo helm.tar.gz https://get.helm.sh/helm-v4.3.2-linux-amd64.tar.gz
+          echo "d1c0278d46beab79582d7e50f5b3dc206944ba8e577cde618513fd07daa53983  helm.tar.gz" | sha256sum -c -
+          tar -xzf helm.tar.gz linux-amd64/helm
+          sudo install -m 0755 linux-amd64/helm /usr/local/bin/helm
+          rm -rf helm.tar.gz linux-amd64
+      - run: deploy/check-environment.sh staging
+
   # Every tracked text file is stored with LF (.gitattributes). Dependabot's wrapper bumps have written mvnw.cmd into the
   # index with CRLF, which then shows as changed on every checkout.
   line-endings:
