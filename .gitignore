@@ -45,6 +45,8 @@ __pycache__/
 
 # Written by scripts/verify_images.py in CI.
 compose.images.yml
+compose.previous.yml
+scripts/.previous_*.sh
 
 # OpenTofu: providers, local state and plans (the bootstrap root keeps its state locally, never in git)
 .terraform/
