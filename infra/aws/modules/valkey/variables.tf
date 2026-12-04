@@ -35,3 +35,9 @@ variable "client_security_group_id" {
 variable "kms_key_arn" {
   type = string
 }
+
+variable "password_version" {
+  description = "Raise it to rotate the gateway's password, in Secrets Manager and on the user together (ADR 0064)."
+  type        = number
+  default     = 1
+}

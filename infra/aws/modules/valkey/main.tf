@@ -22,9 +22,10 @@ resource "aws_vpc_security_group_ingress_rule" "from_cluster" {
   description                  = "EKS cluster security group"
 }
 
-# The gateway's password: generated here, kept in Secrets Manager, synced into the cluster by External Secrets.
-# OpenTofu's state holds it too, which is why the state is encrypted (ADR 0050).
-resource "random_password" "gateway" {
+# The gateway's password: generated here, kept in Secrets Manager, synced into the cluster by External Secrets. An
+# ephemeral value written only through write-only arguments, to the secret and to the user in the same apply (one
+# password_version for both): it is in neither the state nor a plan (ADR 0064).
+ephemeral "random_password" "gateway" {
   length  = 40
   special = false
 }
@@ -35,8 +36,9 @@ resource "aws_secretsmanager_secret" "gateway" {
 }
 
 resource "aws_secretsmanager_secret_version" "gateway" {
-  secret_id     = aws_secretsmanager_secret.gateway.id
-  secret_string = random_password.gateway.result
+  secret_id                = aws_secretsmanager_secret.gateway.id
+  secret_string_wo         = ephemeral.random_password.gateway.result
+  secret_string_wo_version = var.password_version
 }
 
 # The default user is disabled: nobody connects without a named user.
@@ -58,10 +60,9 @@ resource "aws_elasticache_user" "gateway" {
   user_name     = "api-gateway"
   engine        = "valkey"
   access_string = "on ~request_rate_limiter.* +@read +@write +@scripting +@connection +info +time -@dangerous"
-  authentication_mode {
-    type      = "password"
-    passwords = [random_password.gateway.result]
-  }
+  # Password authentication, write-only (it conflicts with an authentication_mode block, which would store it).
+  passwords_wo         = ephemeral.random_password.gateway.result
+  passwords_wo_version = var.password_version
 }
 
 resource "aws_elasticache_user_group" "this" {

@@ -41,3 +41,9 @@ variable "readable_secret_arns" {
 variable "cluster_name" {
   type = string
 }
+
+variable "password_version" {
+  description = "Raise it to rotate every generated password at the next apply (write-only arguments, ADR 0064)."
+  type        = number
+  default     = 1
+}
