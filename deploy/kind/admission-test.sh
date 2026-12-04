@@ -26,8 +26,18 @@ helm upgrade --install kyverno kyverno --repo https://kyverno.github.io/kyverno/
   --set admissionController.replicas=1 --set backgroundController.enabled=false \
   --set cleanupController.enabled=false --set reportsController.enabled=false > /dev/null
 
+# Kyverno's own webhook validates the policy, and may not answer for a few seconds after its pods are Ready: the
+# install is tried again for up to two minutes before it counts as a failure.
 policy() {
-  helm upgrade --install policies "$ROOT/deploy/charts/freightflow-policies" "$@" > /dev/null
+  local output
+  for _ in $(seq 1 24); do
+    if output="$(helm upgrade --install policies "$ROOT/deploy/charts/freightflow-policies" "$@" 2>&1)"; then
+      return 0
+    fi
+    sleep 5
+  done
+  printf '%s\n' "$output" >&2
+  return 1
 }
 
 # expect <admitted|refused> <description> <image>: one pod, created with --dry-run=server. The webhook may need a few
