@@ -18,7 +18,8 @@ keda:
   lagThreshold: 50
   consumerGroup: notification-service
   kafkaUser: notification
-  bootstrapServers: freightflow-kafka-bootstrap:9093
+  # Qualified: KEDA's operator resolves it from its own namespace. The listener's certificate names it (platform).
+  bootstrapServers: "freightflow-kafka-bootstrap.{{ .Release.Namespace }}.svc:9093"
   topics: [freightflow.hold.v1, freightflow.shipment.v1]
 autoscaling:
   enabled: false
