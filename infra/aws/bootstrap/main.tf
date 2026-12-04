@@ -1,7 +1,7 @@
 # The few things every other root needs before it can run (ADR 0050, docs/deployment.md): the state bucket and its
-# KMS key, and the roles GitHub Actions assumes through OIDC (Phase 8, section 3). Applied once, by a person, with
-# their own short-lived credentials; its own state stays local to that person (bootstrap.tfstate, gitignored) and is
-# re-importable, since everything here has a fixed name.
+# KMS key, and the roles GitHub Actions assumes through OIDC (Phase 8, section 3). Applied by a person, with their own
+# short-lived credentials. The first apply has no bucket to keep its state in yet: it runs against a local backend
+# (bootstrap_override.tf, gitignored), then its state moves into the bucket it made, under bootstrap/ (docs/deployment.md).
 
 terraform {
   required_version = "~> 1.13"
@@ -10,6 +10,17 @@ terraform {
       source  = "hashicorp/aws"
       version = "~> 6.74"
     }
+  }
+
+  # In the bucket this root creates, beside the environments', locked by a lock file; the bucket's name contains the
+  # account id, so it is given at init (backend.hcl). No OpenTofu encryption block, unlike the environments': this
+  # state holds no secret (a bucket, a key, IAM roles, the OIDC provider), the bucket encrypts it with the state key at
+  # rest, and the key it would need is one this root creates, which a first apply cannot use yet.
+  backend "s3" {
+    key          = "bootstrap/terraform.tfstate"
+    region       = "eu-central-1"
+    encrypt      = true
+    use_lockfile = true
   }
 }
 
@@ -184,32 +195,6 @@ resource "aws_iam_role_policy" "plan_state" {
   name   = "state"
   role   = aws_iam_role.plan.id
   policy = data.aws_iam_policy_document.state_access.json
-}
-
-# A plan refreshes every aws_secretsmanager_secret_version, which reads its value. The same values are in the state,
-# which this role already decrypts, so reading them from Secrets Manager discloses nothing more (docs/threat-model.md).
-data "aws_iam_policy_document" "plan_secrets" {
-  statement {
-    sid       = "RefreshFreightFlowSecrets"
-    actions   = ["secretsmanager:GetSecretValue"]
-    resources = ["arn:${data.aws_partition.current.partition}:secretsmanager:${var.region}:${local.account_id}:secret:freightflow/*"]
-  }
-  statement {
-    sid       = "DecryptThemThroughSecretsManager"
-    actions   = ["kms:Decrypt"]
-    resources = ["arn:${data.aws_partition.current.partition}:kms:${var.region}:${local.account_id}:key/*"]
-    condition {
-      test     = "StringEquals"
-      variable = "kms:ViaService"
-      values   = ["secretsmanager.${var.region}.amazonaws.com"]
-    }
-  }
-}
-
-resource "aws_iam_role_policy" "plan_secrets" {
-  name   = "refresh-secrets"
-  role   = aws_iam_role.plan.id
-  policy = data.aws_iam_policy_document.plan_secrets.json
 }
 
 # Applies from main, only through a GitHub environment that needs the owner's approval (environment:<name> in the
