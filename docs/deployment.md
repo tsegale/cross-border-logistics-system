@@ -20,11 +20,25 @@ Tools: OpenTofu 1.13.11, the AWS CLI v2, kubectl, Helm 4.3.2, Python 3.
 ```sh
 cd infra/aws/bootstrap
 tofu init && tofu apply          # local state: bootstrap.tfstate, gitignored
-tofu output                      # state_bucket, state_key_arn, plan_role_arn, apply_role_arn
+tofu output                      # state_bucket, state_key_arn, plan_role_arn, apply_role_arn, verify_role_arn
 ```
 
 Write `infra/aws/environments/staging/backend.hcl` (gitignored) with `bucket = "<state_bucket>"` and
-`region = "eu-central-1"`. Set the GitHub variables `AWS_PLAN_ROLE_ARN` and `AWS_APPLY_ROLE_ARN` from the outputs.
+`region = "eu-central-1"`.
+
+Then GitHub (Settings of the repository), which turns on the AWS jobs of `.github/workflows/infra.yml` and
+`staging.yml` (ADR 0064); until then they skip and say so:
+
+| Where | Name | Value |
+| --- | --- | --- |
+| Variable | `AWS_PLAN_ROLE_ARN`, `AWS_APPLY_ROLE_ARN`, `AWS_VERIFY_ROLE_ARN` | the bootstrap's outputs |
+| Variable | `TF_STATE_BUCKET` | `state_bucket` |
+| Variable | `TF_VAR_OWNER`, `TF_VAR_MONTHLY_BUDGET_USD` | as in `terraform.tfvars` |
+| Variable | `TF_VAR_CLUSTER_ADMIN_ARNS` | the list as JSON, e.g. `["arn:...:role/freightflow-ci-apply", "arn:...:role/<your SSO role>"]` |
+| Secret | `TF_VAR_BUDGET_EMAILS` | the budget alert addresses as JSON (a person's address: a secret, never a variable) |
+| Secret | `INFRACOST_API_KEY` | from `infracost auth login`; the cost difference on pull requests |
+| Environment | `staging` | required reviewer: you; deployment branches: `main` only |
+| Environment | `staging-verify` | deployment branches: `main` only; no reviewer (it reads the demo logins, changes nothing) |
 
 ## 2. The environment
 

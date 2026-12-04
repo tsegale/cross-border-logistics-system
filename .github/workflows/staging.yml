@@ -1,0 +1,86 @@
+# After a deploy to staging (Phase 8, section 3): the smoke test and the invariant audit, against the environment as a
+# customer sees it, through its public edge. A deploy is a commit Argo CD syncs (ADR 0060) or an OpenTofu apply; this
+# runs after either, and on demand.
+#
+# Its AWS role (freightflow-ci-verify, infra/aws/bootstrap) may only read the realm's demo logins, from the
+# staging-verify environment. Until the owner sets AWS_VERIFY_ROLE_ARN and the environment exists, the job says so and
+# stops.
+name: Staging
+
+on:
+  push:
+    branches: [main]
+    paths: [deploy/environments/staging/**, deploy/charts/**, deploy/argocd/**]
+  workflow_run:
+    workflows: [Infrastructure]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: staging-verify
+  cancel-in-progress: false
+
+env:
+  STAGING_URL: https://api.staging.freightflow.mrparata.codes
+  STAGING_ORIGIN: https://api.staging.freightflow.mrparata.codes
+
+jobs:
+  verify:
+    name: Smoke test and invariant audit, staging
+    if: >-
+      vars.AWS_VERIFY_ROLE_ARN != '' &&
+      (github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success')
+    runs-on: ubuntu-24.04
+    environment: staging-verify
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        with:
+          role-to-assume: ${{ vars.AWS_VERIFY_ROLE_ARN }}
+          role-session-name: verify-${{ github.run_id }}
+          aws-region: eu-central-1
+      # The demo personas' logins, where keycloak_token.py reads them on the laptop (secrets/, gitignored, this runner
+      # only); never printed.
+      - name: The realm's logins from Secrets Manager
+        run: |
+          mkdir -p secrets && umask 077
+          aws secretsmanager get-secret-value --secret-id freightflow/staging/keycloak/realm \
+            --query SecretString --output text \
+            | python3 -c 'import json, sys; [print(f"{k}={v}") for k, v in sorted(json.load(sys.stdin).items())]' \
+            > secrets/keycloak.env
+          # Each value is masked in the job's log should anything print it.
+          cut -d= -f2- secrets/keycloak.env | while read -r value; do echo "::add-mask::$value"; done
+      # Argo CD syncs main within minutes; the gateway answers once it and Keycloak are up.
+      - name: Staging answers through its edge
+        run: |
+          for _ in $(seq 1 60); do
+            curl -fsS -o /dev/null "$STAGING_URL/realms/freightflow/.well-known/openid-configuration" && exit 0
+            sleep 10
+          done
+          echo "staging did not answer within 10 minutes" >&2
+          exit 1
+      - name: Smoke test, through the public edge
+        env:
+          FREIGHTFLOW_TARGET: remote
+          GATEWAY_URL: ${{ env.STAGING_URL }}
+          KEYCLOAK_URL: ${{ env.STAGING_URL }}
+          KEYCLOAK_WEB_ORIGIN: ${{ env.STAGING_ORIGIN }}
+        run: ./scripts/smoke_test.sh
+      - name: Invariant audit
+        env:
+          FREIGHTFLOW_TARGET: remote
+          GATEWAY_URL: ${{ env.STAGING_URL }}
+          KEYCLOAK_URL: ${{ env.STAGING_URL }}
+          KEYCLOAK_WEB_ORIGIN: ${{ env.STAGING_ORIGIN }}
+        run: python3 scripts/audit_invariants.py --json invariants.json
+      - name: Forget the logins
+        if: always()
+        run: rm -rf secrets
