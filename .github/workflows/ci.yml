@@ -372,6 +372,28 @@ jobs:
       # it when the policy expects another signer. After the smoke test, so the stack it ran is untouched.
       - name: Signed images only, at admission
         run: deploy/kind/admission-test.sh
+      - name: Install k6, checked against its published SHA-256
+        run: |
+          curl -fsSLo k6.tar.gz https://github.com/grafana/k6/releases/download/v2.3.0/k6-v2.3.0-linux-amd64.tar.gz
+          echo "39c3117b6af817592dcd0ce4242105c0a7af10948c2a425306f0be8f7a8a8ab1  k6.tar.gz" | sha256sum -c -
+          tar -xzf k6.tar.gz
+          sudo install -m 0755 k6-v2.3.0-linux-amd64/k6 /usr/local/bin/k6
+          rm -rf k6.tar.gz k6-v2.3.0-linux-amd64
+      # Section 2: three services rolled one after another under booking load, two replicas each; no booking may
+      # fail, the outboxes must drain and the invariant audits hold.
+      - name: Rolling updates under load, no failed request
+        env:
+          ROLLOUT_OUT: rollout
+        run: |
+          deploy/kind/rollout-test.sh
+          cat rollout/summary.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: rollout-${{ github.run_id }}
+          path: rollout/
+          retention-days: 30
+          if-no-files-found: ignore
       - name: Collect the cluster's state when anything failed
         if: failure()
         run: |
