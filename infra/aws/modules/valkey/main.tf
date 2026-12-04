@@ -72,7 +72,7 @@ resource "aws_elasticache_user_group" "this" {
 
 resource "aws_elasticache_replication_group" "this" {
   replication_group_id = "${var.name}-valkey"
-  description          = "FreightFlow ${var.environment}: the gateway's rate limiter (ADR 0055)"
+  description          = "FreightFlow ${var.environment}: the gateway rate limiter (ADR 0055)"
   engine               = "valkey"
   engine_version       = var.engine_version
   node_type            = var.node_type

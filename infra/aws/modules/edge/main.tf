@@ -50,7 +50,7 @@ resource "aws_route53_record" "caa" {
 resource "aws_wafv2_ip_set" "carriers" {
   count              = length(var.carrier_source_cidrs) > 0 ? 1 : 0
   name               = "${var.name}-carriers"
-  description        = "Addresses the carriers' DCSA notifications come from (ADR 0057)"
+  description        = "Addresses the carrier DCSA notifications come from (ADR 0057)"
   scope              = "REGIONAL"
   ip_address_version = "IPV4"
   addresses          = var.carrier_source_cidrs
@@ -64,7 +64,7 @@ resource "aws_cloudwatch_log_group" "waf" {
 
 resource "aws_wafv2_web_acl" "this" {
   name        = var.name
-  description = "FreightFlow ${var.environment}: in front of the gateway's load balancer"
+  description = "FreightFlow ${var.environment}: in front of the gateway load balancer"
   scope       = "REGIONAL"
 
   default_action {
