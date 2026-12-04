@@ -311,6 +311,11 @@ jobs:
           set -o pipefail
           python3 scripts/trace_booking.py --json observability/trace.json | tee observability/trace.log
           { echo "## One booking, end to end"; echo; echo '```'; cat observability/trace.log; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      # ADR 0065: the inputs of the cloud observability decision, measured rather than assumed.
+      - name: Telemetry volume
+        run: |
+          python3 benchmarks/telemetry_volume.py --json observability/telemetry.json | tee observability/telemetry.md
+          { echo "## Telemetry volume"; echo; cat observability/telemetry.md; } >> "$GITHUB_STEP_SUMMARY"
       - name: Memory peaks with the observability profile
         if: always()
         run: |
