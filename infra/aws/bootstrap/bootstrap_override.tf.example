@@ -1,0 +1,8 @@
+# The bootstrap's first apply only (docs/deployment.md, step 1): copy to bootstrap_override.tf (gitignored), which
+# replaces the S3 backend with a local file, because the bucket does not exist yet. Delete it before
+# `tofu init -migrate-state`, which moves this state into the bucket.
+terraform {
+  backend "local" {
+    path = "bootstrap.tfstate"
+  }
+}

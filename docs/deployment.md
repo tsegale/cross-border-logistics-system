@@ -17,14 +17,29 @@ Tools: OpenTofu 1.13.11, the AWS CLI v2, kubectl, Helm 4.3.2, Python 3.
 
 ## 1. State and CI roles (once per account)
 
+The bootstrap creates the bucket every state lives in, its own included, so its first apply has nowhere to put its
+state but a local file. A gitignored override switches it to a local backend for that apply; then the state moves
+into the bucket, under `bootstrap/terraform.tfstate`, and the local file is deleted.
+
 ```sh
 cd infra/aws/bootstrap
-tofu init && tofu apply          # local state: bootstrap.tfstate, gitignored
+cp bootstrap_override.tf.example bootstrap_override.tf   # a local backend, for this first apply only
+tofu init && tofu apply                                  # state in bootstrap.tfstate (gitignored)
 tofu output                      # state_bucket, state_key_arn, plan_role_arn, apply_role_arn, verify_role_arn
+
+# Into the bucket it just made: the override goes, the S3 backend in main.tf takes over.
+rm bootstrap_override.tf
+printf 'bucket = "%s"\nregion = "eu-central-1"\n' "$(tofu output -state=bootstrap.tfstate -raw state_bucket)" > backend.hcl
+tofu init -migrate-state -backend-config=backend.hcl     # answer yes: copy bootstrap.tfstate to S3
+tofu plan                                                # "No changes": the state in S3 is the same one
+rm bootstrap.tfstate bootstrap.tfstate.backup
 ```
 
-Write `infra/aws/environments/staging/backend.hcl` (gitignored) with `bucket = "<state_bucket>"` and
-`region = "eu-central-1"`.
+From then on the bootstrap is planned and applied like the environments, with `tofu init -backend-config=backend.hcl`,
+its state locked by a lock file in the bucket. Its state holds no secret (a bucket, a key, roles, the OIDC provider),
+so it has the bucket's encryption with the state key and no OpenTofu encryption block, whose key this root creates.
+
+Copy `backend.hcl` (gitignored) to `infra/aws/environments/staging/backend.hcl`: the same bucket, another key.
 
 Then GitHub (Settings of the repository), which turns on the AWS jobs of `.github/workflows/infra.yml` and
 `staging.yml` (ADR 0064); until then they skip and say so:
