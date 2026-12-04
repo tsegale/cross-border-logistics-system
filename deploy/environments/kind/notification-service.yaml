@@ -1,6 +1,9 @@
 environment: kind
 replicas: 1
 env:
+  # The connection budget (scripts/connection_budget.py): every replica's pool, and a rollout's extra pod, fit the
+  # database's max_connections.
+  NOTIFICATION_DB_MAX_POOL_SIZE: "8"
   NOTIFICATION_DB_URL: jdbc:postgresql://notification-db:5432/notification?sslmode=verify-full&sslrootcert=/tls/ca.pem
   KEYCLOAK_ISSUER_URI: https://127.0.0.1:8080/realms/freightflow
   KEYCLOAK_JWK_SET_URI: https://keycloak-service:8443/realms/freightflow/protocol/openid-connect/certs
