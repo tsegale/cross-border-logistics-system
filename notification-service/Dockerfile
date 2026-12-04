@@ -8,6 +8,9 @@ WORKDIR /src
 # covers what still fails). Both property prefixes: Resolver 1.9 reads aether.connector.*, 2.x aether.transport.*.
 ENV RETRY_RESOLVER_1="-Daether.connector.http.retryHandler.count=3 -Daether.connector.http.retryHandler.interval=3000"
 ENV MAVEN_ARGS="$RETRY_RESOLVER_1 -Daether.transport.http.retryHandler.count=3 -Daether.transport.http.retryHandler.interval=3000"
+# And a stalled download gives up and is retried instead of waiting out the resolver's 30-minute request timeout,
+# which held two CI jobs to their limits (2026-12-03, 2026-12-04).
+ENV MAVEN_ARGS="$MAVEN_ARGS -Daether.connector.connectTimeout=10000 -Daether.connector.requestTimeout=60000 -Daether.transport.http.connectTimeout=10000 -Daether.transport.http.requestTimeout=60000"
 # Maven Central's CDN has answered 404 for artifacts it holds (spring-boot-starter-parent 4.1.2, several CI runs), and
 # a 404 is never retried. Google's mirror of Maven Central is a second repository, asked for what Central does not
 # return; Central stays first. A checksum mismatch fails the build on both (Maven's default only warns).
