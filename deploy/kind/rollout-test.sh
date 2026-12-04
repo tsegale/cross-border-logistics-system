@@ -15,7 +15,8 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 NS=freightflow
-PORT=18080
+# 8080: tokens are minted through the gateway at the issuer's own address (scripts/keycloak_token.py).
+PORT=8080
 RATE="${ROLLOUT_RATE:-4}"
 DURATION="${ROLLOUT_DURATION:-4m}"
 OUT="${ROLLOUT_OUT:-$ROOT/rollout}"
@@ -37,6 +38,8 @@ for service in banking-service logistics-service notification-service; do
   kubectl -n "$NS" rollout status "deployment/$service" --timeout=10m
 done
 
+# The gateway restarted above, which ended any earlier port-forward to its old pod: this run forwards its own.
+pkill -f "port-forward svc/api-gateway" 2> /dev/null || true
 kubectl -n "$NS" port-forward svc/api-gateway "$PORT:8080" > "$OUT/port-forward.log" 2>&1 &
 forward=$!
 trap 'kill "$forward" 2> /dev/null || true' EXIT
