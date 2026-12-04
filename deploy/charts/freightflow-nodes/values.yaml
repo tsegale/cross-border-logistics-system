@@ -1,0 +1,19 @@
+# The cluster's name and the node role's (infra/aws/modules/eks: <name>-node); the cluster security group and the
+# environment's KMS key come from the environment's aws.yaml (scripts/aws_values.py).
+clusterName: ""
+nodeRole: ""
+aws: {}
+
+# EKS-optimized AL2023, a pinned release (awslabs/amazon-eks-ami v20261119, Kubernetes 1.36 and 1.37): a new release
+# is a reviewed change here, never a node replaced under a running workload by "latest".
+ami: al2023@v20261119
+
+# What Karpenter may launch (ADR 0053).
+capacityTypes: [on-demand]
+families: [c7g, m7g, r7g, c8g, m8g, r8g]
+sizes: [large, xlarge, 2xlarge]
+zones: [eu-central-1a, eu-central-1b, eu-central-1c]
+# The pool's ceiling: what a runaway scale-out may cost at most.
+limits:
+  cpu: "64"
+  memory: 256Gi

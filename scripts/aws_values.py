@@ -31,10 +31,15 @@ def render(environment: str, outputs: dict) -> str:
     lines = [
         f"# Written by scripts/aws_values.py from infra/aws/environments/{environment}'s outputs; do not edit by hand.",
         "# Addresses and identifiers only, no secret (ADR 0060).",
+        # The AWS Load Balancer Controller's chart reads it at the top level.
+        f"vpcId: {value(outputs, 'vpc_id')}",
         "aws:",
         "  enabled: true",
         f"  region: {value(outputs, 'region')}",
         f"  kmsKeyArn: {value(outputs, 'kms_key_arn')}",
+        f"  clusterSecurityGroupId: {value(outputs, 'cluster_security_group_id')}",
+        f"  certificateArn: {value(outputs, 'certificate_arn')}",
+        f"  webAclArn: {value(outputs, 'web_acl_arn')}",
         f"  secretsPrefix: {value(outputs, 'secrets_prefix')}",
         "  postgres:",
     ]

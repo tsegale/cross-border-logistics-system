@@ -56,6 +56,16 @@ configs:
     kyverno:
       url: https://kyverno.github.io/kyverno/
       type: helm
+    karpenter:
+      url: public.ecr.aws/karpenter
+      type: helm
+      enableOCI: "true"
+    eks-charts:
+      url: https://aws.github.io/eks-charts
+      type: helm
+    external-dns:
+      url: https://kubernetes-sigs.github.io/external-dns/
+      type: helm
 
 # Single sign-on comes later; notifications are not used.
 dex:

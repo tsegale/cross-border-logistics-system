@@ -60,3 +60,9 @@ The client's address is `ClientAddress` in the gateway, used for every per-sourc
 literal (a name is never looked up), and from any other peer the header is ignored. `ClientAddressTest` covers the
 rules; `ForwardedSourceLimitsTest` shows, against Redis, that forwarded clients get separate budgets behind a trusted
 proxy and that the header changes nothing without one. Staging's gateway admits connections only from those subnets.
+The ALB is the gateway's Ingress (`deploy/charts/api-gateway/templates/ingress.yaml`, staging only): HTTP redirected
+to HTTPS, the named TLS policy, the zone's certificate and the web ACL from `aws.yaml`, HTTPS to the pods, the health
+check on the management port's readiness, invalid header fields dropped and `X-Forwarded-For` appended to. The AWS
+Load Balancer Controller v3.7.1 and external-dns 0.24.0 have Pod Identity roles of their own
+(`infra/aws/modules/edge-controllers`): the controller's is the project's published policy for v3.7.1, verbatim;
+external-dns's may change only this zone's records, only names inside it.

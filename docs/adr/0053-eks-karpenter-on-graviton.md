@@ -54,3 +54,11 @@ the restore drill) need credentials that are never static keys.
 - The CI image job builds twice the platforms; the arm64 leg runs on a native arm64 runner, not under emulation.
 - The managed group is a fixed cost of three m7g.large (214 a month) before any workload; it is also where the
   cluster survives a Karpenter failure.
+
+## Implementation (2026-12-03)
+Karpenter 1.15.3 runs on the system group (`freightflow.dev/pool: system`), synced by Argo CD before anything that
+needs a workload node. `deploy/charts/freightflow-nodes` holds the `workloads` EC2NodeClass (EKS AL2023 pinned to
+release v20261119, the cluster security group, the private subnets by `karpenter.sh/discovery`, IMDSv2 with hop
+limit 1, gp3 encrypted with the environment's key) and NodePool (arm64, on-demand, c/m/r 7g and 8g, large to
+2xlarge, three zones, consolidation after 5 minutes at most a tenth of the nodes at a time, 30-day expiry, a ceiling
+of 64 vCPU and 256 GiB). The AMI release is bumped by a reviewed change, never `latest`.

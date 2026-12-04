@@ -1,0 +1,24 @@
+# The workload NodePool and its EC2NodeClass, once Karpenter's CRDs exist (ADR 0053).
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: nodes
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "-24"
+  finalizers: [resources-finalizer.argocd.argoproj.io]
+spec:
+  project: freightflow
+  destination: { server: https://kubernetes.default.svc, namespace: kube-system }
+  source:
+    repoURL: https://github.com/tsegale/cross-border-logistics-system.git
+    targetRevision: main
+    path: deploy/charts/freightflow-nodes
+    helm:
+      valueFiles:
+        - ../../environments/staging/aws.yaml
+        - ../../environments/staging/nodes.yaml
+  syncPolicy:
+    automated: { prune: true, selfHeal: true }
+    syncOptions: [ServerSideApply=true]
+    retry: { limit: 5, backoff: { duration: 10s, factor: 2, maxDuration: 3m } }

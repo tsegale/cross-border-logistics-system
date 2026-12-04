@@ -1,0 +1,3 @@
+# infra/aws/environments/staging: the cluster is freightflow-staging, its node role freightflow-staging-node.
+clusterName: freightflow-staging
+nodeRole: freightflow-staging-node
