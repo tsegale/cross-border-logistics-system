@@ -4,6 +4,9 @@ image:
   digest: sha256:9ed182313277103251a0d96b8d9ed9d350552c3e1eb0c3bb64a8f88f0520c826
 replicas: 2
 env:
+  # The connection budget (scripts/connection_budget.py): every replica's pool, and a rollout's extra pod, fit the
+  # database's max_connections.
+  NOTIFICATION_DB_MAX_POOL_SIZE: "8"
   NOTIFICATION_DB_URL: "jdbc:postgresql://{{ .Values.aws.postgres.notification.host }}:5432/notification?sslmode=verify-full&sslrootcert=/etc/freightflow/rds-ca/ca.pem"
   KEYCLOAK_ISSUER_URI: https://api.staging.freightflow.mrparata.codes/realms/freightflow
   KEYCLOAK_JWK_SET_URI: https://keycloak-service:8443/realms/freightflow/protocol/openid-connect/certs

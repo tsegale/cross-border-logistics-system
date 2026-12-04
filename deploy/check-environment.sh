@@ -5,6 +5,7 @@
 #
 #   - every image is pinned by a real digest (image@sha256:<64 hex>): promotion is by digest, never by tag, and a
 #     placeholder never reaches a cluster;
+#   - every database admits its services' connections at their most replicas (scripts/connection_budget.py);
 #   - every manifest validates against the Kubernetes schemas and, for the operators' kinds, their CRDs' schemas
 #     (kubeconform, strict: an unknown field is an error, not ignored).
 #
@@ -41,6 +42,15 @@ for app in "$APPS"/*.yaml; do
   done < <(grep -E '^\s+image: ' "$OUT/$name.yaml" | sed -E 's/^\s+image: //; s/"//g')
   echo "ok   $name ($chart, $(grep -c '^kind: ' "$OUT/$name.yaml") objects)"
 done
+
+echo "Connections at each database's ceiling (ADR 0063):"
+LIMITS="$ROOT/deploy/environments/$ENVIRONMENT/connections.yaml"
+if [[ -f "$LIMITS" ]]; then
+  python3 "$ROOT/scripts/connection_budget.py" --self-test > /dev/null || failed=1
+  python3 "$ROOT/scripts/connection_budget.py" --manifests "$OUT" --limits "$LIMITS" || failed=1
+else
+  echo "FAIL no $LIMITS"; failed=1
+fi
 
 echo "Schemas (kubeconform, strict):"
 # On stdin, so it runs the same wherever docker's daemon is.

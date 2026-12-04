@@ -1,0 +1,7 @@
+# What each database admits, for scripts/connection_budget.py (deploy/check-environment.sh). RDS for PostgreSQL's
+# default max_connections is LEAST(DBInstanceClassMemory/9531392, 5000) (RDS User Guide, quotas), DBInstanceClassMemory
+# being somewhat under the class's nominal memory: under 225 for db.t4g.small's 2 GiB. 200 here leaves room for the
+# master user, the bootstrap Job, RDS's own sessions and an operator's psql.
+banking: 200
+logistics: 200
+notification: 200
