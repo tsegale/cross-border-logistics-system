@@ -102,20 +102,21 @@ module "backup" {
 }
 
 module "edge" {
-  source               = "../../modules/edge"
-  name                 = local.name
-  environment          = local.environment
-  zone_name            = var.dns_zone
-  carrier_source_cidrs = var.carrier_source_cidrs
+  source                    = "../../modules/edge"
+  name                      = local.name
+  environment               = local.environment
+  zone_name                 = var.dns_zone
+  carrier_source_cidrs      = var.carrier_source_cidrs
+  vpc_id                    = module.network.vpc_id
+  public_subnet_ids         = module.network.public_subnet_ids
+  targets_security_group_id = module.eks.cluster_security_group_id
 }
 
-# The ALB's and DNS's controllers, as their own Pod Identity roles (ADR 0057).
+# The load balancer controller's Pod Identity role: it binds the gateway's pods to the target group (ADR 0057).
 module "edge_controllers" {
   source       = "../../modules/edge-controllers"
   name         = local.name
   cluster_name = module.eks.cluster_name
-  zone_id      = module.edge.zone_id
-  zone_name    = var.dns_zone
 }
 
 module "budget" {

@@ -36,6 +36,11 @@ output "name_servers" {
   value       = module.edge.name_servers
 }
 
+output "target_group_arn" {
+  description = "The gateway's TargetGroupBinding binds its pods here (aws.yaml)."
+  value       = module.edge.target_group_arn
+}
+
 output "certificate_arn" {
   value = module.edge.certificate_arn
 }

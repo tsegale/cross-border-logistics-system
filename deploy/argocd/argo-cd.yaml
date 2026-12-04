@@ -63,9 +63,6 @@ configs:
     eks-charts:
       url: https://aws.github.io/eks-charts
       type: helm
-    external-dns:
-      url: https://kubernetes-sigs.github.io/external-dns/
-      type: helm
     keda:
       url: https://kedacore.github.io/charts
       type: helm

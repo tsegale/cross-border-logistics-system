@@ -14,3 +14,8 @@ misconfigurations:
     statement: >-
       The db-bootstrap ConfigMap holds the role script (ALTER ROLE ... PASSWORD :'password'), not a secret: the
       password is read by psql from a mounted Secret file (deploy/charts/freightflow-db-bootstrap).
+  - id: AWS-0053
+    paths: ["modules/edge/load-balancer.tf"]
+    statement: >-
+      ADR 0057: the gateway's load balancer is the public edge, internet-facing by design, behind the WAF, HTTPS only
+      (port 80 only redirects), and it forwards to the gateway's pods alone.

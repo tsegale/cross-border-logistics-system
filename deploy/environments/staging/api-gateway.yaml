@@ -3,9 +3,9 @@ image:
   # Promoted by digest (ADR 0060): a commit that changes this line is the deploy.
   digest: sha256:e3a538411be7b38fbb2d7377b0743bb08d4f1e5f87ab4dc433947a56767280fc
 replicas: 2
-ingress:
+# Behind the load balancer OpenTofu owns (module edge): the controller registers its pods in the target group.
+targetGroupBinding:
   enabled: true
-  host: api.staging.freightflow.mrparata.codes
 autoscaling:
   enabled: true
 env:

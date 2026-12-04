@@ -60,9 +60,24 @@ The client's address is `ClientAddress` in the gateway, used for every per-sourc
 literal (a name is never looked up), and from any other peer the header is ignored. `ClientAddressTest` covers the
 rules; `ForwardedSourceLimitsTest` shows, against Redis, that forwarded clients get separate budgets behind a trusted
 proxy and that the header changes nothing without one. Staging's gateway admits connections only from those subnets.
-The ALB is the gateway's Ingress (`deploy/charts/api-gateway/templates/ingress.yaml`, staging only): HTTP redirected
-to HTTPS, the named TLS policy, the zone's certificate and the web ACL from `aws.yaml`, HTTPS to the pods, the health
-check on the management port's readiness, invalid header fields dropped and `X-Forwarded-For` appended to. The AWS
-Load Balancer Controller v3.7.1 and external-dns 0.24.0 have Pod Identity roles of their own
-(`infra/aws/modules/edge-controllers`): the controller's is the project's published policy for v3.7.1, verbatim;
-external-dns's may change only this zone's records, only names inside it.
+
+## Revision (2026-12-04): the load balancer is OpenTofu's
+The first implementation had the AWS Load Balancer Controller create the ALB from the gateway's Ingress and
+external-dns publish its name. Section 4's alarms showed the cost of that: the ALB's CloudWatch dimension
+(`app/<name>/<id>`) exists only after the controller has made it, so OpenTofu could not alarm on it; CloudWatch's
+Metrics Insights alarms could select it by tag, but only after an account setting the documentation shows only in the
+console, and their WHERE clause matches exact values only (CloudWatch User Guide, Metrics Insights, checked
+2026-12-04). It also left the ALB outside Infracost and able to outlive a deleted cluster.
+
+- **OpenTofu owns the edge** (`infra/aws/modules/edge/load-balancer.tf`): the ALB in the public subnets with its own
+  security group (443 and 80 from anywhere, out only to the gateway's pods on 8080 and 8085), invalid header fields
+  dropped, `X-Forwarded-For` appended to, idle timeout 60 s; the HTTPS listener with the named TLS policy and the
+  zone's certificate; the HTTP listener redirecting to HTTPS; one target group of type `ip`, HTTPS to the pods, the
+  health check on the management port's readiness, deregistration after 30 s; the web ACL association; and the
+  `api.<zone>` alias record.
+- **The cluster only binds**: a `TargetGroupBinding` (`deploy/charts/api-gateway/templates/target-group-binding.yaml`)
+  keeps the gateway's ready pods registered in that target group; the controller (v3.7.1, its published policy
+  verbatim, `infra/aws/modules/edge-controllers`) manages no security group rule and creates no load balancer.
+- **external-dns is gone**, with its role: the one record is OpenTofu's.
+- Trivy's AWS-0053 (an internet-facing load balancer) is accepted for this file in `.trivyignore.yaml`, with this
+  reason.

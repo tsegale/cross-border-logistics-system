@@ -11,11 +11,10 @@ image:
   digest: ""
 
 replicas: 2
-# The public ALB (templates/ingress.yaml), on AWS only; certificate and WAF from the environment's aws.yaml.
-ingress:
+# On AWS only: its pods registered in the load balancer's target group (templates/target-group-binding.yaml), whose
+# ARN comes from the environment's aws.yaml.
+targetGroupBinding:
   enabled: false
-  host: ""
-  sslPolicy: ELBSecurityPolicy-TLS13-1-2-Res-PQ-2025-09
 aws: {}
 
 # KEDA scales the Kafka consumers (notification-service); this service scales on CPU.

@@ -29,3 +29,23 @@ variable "address_rate_limit" {
   type        = number
   default     = 6000
 }
+
+variable "vpc_id" {
+  type = string
+}
+
+variable "public_subnet_ids" {
+  description = "The load balancer's subnets, one per zone (module network)."
+  type        = list(string)
+}
+
+variable "targets_security_group_id" {
+  description = "The security group the gateway's pods carry: the EKS cluster security group (module eks)."
+  type        = string
+}
+
+variable "deletion_protection" {
+  description = "Refuse to delete the load balancer (production); off for staging, which is taken down and rebuilt."
+  type        = bool
+  default     = false
+}

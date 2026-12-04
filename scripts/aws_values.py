@@ -38,8 +38,7 @@ def render(environment: str, outputs: dict) -> str:
         f"  region: {value(outputs, 'region')}",
         f"  kmsKeyArn: {value(outputs, 'kms_key_arn')}",
         f"  clusterSecurityGroupId: {value(outputs, 'cluster_security_group_id')}",
-        f"  certificateArn: {value(outputs, 'certificate_arn')}",
-        f"  webAclArn: {value(outputs, 'web_acl_arn')}",
+        f"  targetGroupArn: {value(outputs, 'target_group_arn')}",
         f"  secretsPrefix: {value(outputs, 'secrets_prefix')}",
         "  postgres:",
     ]

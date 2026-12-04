@@ -21,6 +21,12 @@ resource_usage:
     storage_gb: 20
     monthly_data_ingested_gb: 20
     monthly_data_scanned_gb: 2
+  # The same 2 million requests a month the WAF sees, at about one request per new connection, small bodies: LCUs.
+  module.edge.aws_lb.gateway:
+    new_connections: 1
+    active_connections: 5
+    processed_bytes_gb: 0.01
+    rule_evaluations: 1
   module.edge.aws_wafv2_web_acl.this:
     rule_group_rules: 0
     managed_rule_group_rules: 3

@@ -1,0 +1,18 @@
+{{- /* The public edge on AWS (ADR 0057): the load balancer, its listeners and target group are OpenTofu's (module
+       edge); the AWS Load Balancer Controller only keeps the gateway's pod addresses registered in that target group,
+       adding a pod once it is ready and draining it before it stops. Security groups are OpenTofu's too, so the
+       controller manages no rule. Off on kind. */ -}}
+{{- if .Values.targetGroupBinding.enabled }}
+apiVersion: elbv2.k8s.aws/v1beta1
+kind: TargetGroupBinding
+metadata:
+  name: {{ .Values.name }}
+  labels:
+    {{- include "freightflow.labels" . | nindent 4 }}
+spec:
+  targetGroupARN: {{ required "aws.targetGroupArn" .Values.aws.targetGroupArn }}
+  targetType: ip
+  serviceRef:
+    name: {{ .Values.name }}
+    port: {{ .Values.port }}
+{{- end }}

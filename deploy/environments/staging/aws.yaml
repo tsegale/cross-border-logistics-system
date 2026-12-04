@@ -7,8 +7,7 @@ aws:
   region: eu-central-1
   kmsKeyArn: arn:aws:kms:eu-central-1:000000000000:key/00000000-0000-0000-0000-000000000000
   clusterSecurityGroupId: sg-00000000000000000
-  certificateArn: arn:aws:acm:eu-central-1:000000000000:certificate/00000000-0000-0000-0000-000000000000
-  webAclArn: arn:aws:wafv2:eu-central-1:000000000000:regional/webacl/pending-first-apply/00000000-0000-0000-0000-000000000000
+  targetGroupArn: arn:aws:elasticloadbalancing:eu-central-1:000000000000:targetgroup/pending-first-apply/0000000000000000
   secretsPrefix: freightflow/staging
   postgres:
     banking: { host: banking.pending-first-apply.invalid, masterSecret: arn:aws:secretsmanager:eu-central-1:000000000000:secret:pending-banking }

@@ -1,6 +1,5 @@
-# The public edge (ADR 0057): a Route 53 zone delegated from the owner's domain, an ACM certificate for it, and the WAF
-# web ACL the load balancer is associated with (the AWS Load Balancer Controller creates the ALB from the gateway's
-# Ingress and attaches both by ARN).
+# The public edge (ADR 0057): a Route 53 zone delegated from the owner's domain, an ACM certificate for it, the WAF
+# web ACL, and the gateway's load balancer with its alias record (load-balancer.tf).
 
 resource "aws_route53_zone" "this" {
   name    = var.zone_name
