@@ -150,7 +150,13 @@ def main() -> None:
         failed |= not same
 
     print("topics, per aggregate:")
-    broken, redelivered = topics_in_order()
+    if os.environ.get("FREIGHTFLOW_TARGET") == "remote":
+        # From outside the cluster there is no broker to read (staging's Kafka is internal): the services' audits and
+        # the capture totals above still run; the topic order is checked on compose, on kind and in section 5's drills.
+        print("  skipped: no broker access through the public edge")
+        broken, redelivered = {}, {}
+    else:
+        broken, redelivered = topics_in_order()
     verdict["topics"] = {"broken": broken, "redelivered": redelivered}
     for topic, problems in broken.items():
         for problem in problems[:5]:

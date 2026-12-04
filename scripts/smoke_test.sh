@@ -13,6 +13,9 @@
 set -euo pipefail
 
 GATEWAY="${GATEWAY_URL:-https://127.0.0.1:8080}"
+# compose, kubernetes (deploy/kind/up.sh), or remote: an environment reached only through its public edge (staging
+# after a deploy, .github/workflows/staging.yml), where what needs a container of the stack is skipped and says so.
+TARGET="${FREIGHTFLOW_TARGET:-compose}"
 RUN_ID="$(date +%s)-$$"
 SCRIPTS="$(cd "$(dirname "$0")" && pwd)"
 PYTHON=""
@@ -147,9 +150,13 @@ NAMIB="0193a0e0-0000-7000-8000-00000000a001"
 echo "==> FreightFlow smoke test against ${GATEWAY} (run ${RUN_ID})"
 
 # ---------------------------------------------------------------- edge (ADR 0015, ADR 0017)
-MANAGEMENT="${GATEWAY_MANAGEMENT_URL:-https://127.0.0.1:8085}"
-curl -fsS "${MANAGEMENT}/actuator/health/readiness" >/dev/null
-STEP=$((STEP + 1)); echo "ok   ${STEP}: gateway readiness on the management port"
+if [[ "$TARGET" != remote ]]; then
+  MANAGEMENT="${GATEWAY_MANAGEMENT_URL:-https://127.0.0.1:8085}"
+  curl -fsS "${MANAGEMENT}/actuator/health/readiness" >/dev/null
+  STEP=$((STEP + 1)); echo "ok   ${STEP}: gateway readiness on the management port"
+else
+  echo "skip   the management port is not published by the load balancer (its health check reads it)"
+fi
 as anonymous
 call 401 GET /api/v1/accounts/FF14EUR000000001
 expect .type https://freightflow.dev/problems/unauthenticated
@@ -401,6 +408,7 @@ SHIP3_ID="$(field .id)"
 wait_for "/api/v1/shipments/${SHIP3_ID}" .status PAYMENT_FAILED
 expect .payment.failureType https://freightflow.dev/problems/insufficient-funds
 
+if [[ "$TARGET" != remote ]]; then
 # ---------------------------------------------------------------- notifications (ADR 0027)
 # Hanseatic Imports, in Hamburg, wants its emails in German. Mailpit is the SMTP server; its API is read inside the
 # compose network, since nothing but the gateway and Keycloak is published (ADR 0019).
@@ -556,11 +564,16 @@ if [[ "$BOOKED_EMAILS" != 1 ]]; then
 fi
 echo "ok   ${STEP}: the replayed booking event was dropped as a duplicate; still one email"
 
+else
+  echo "skip   notifications: Mailpit and the event replay are inside the stack"
+fi
+
 # Dead letters are for staff only.
 call 403 GET /api/v1/dead-letters
 as auditor
 call 200 GET /api/v1/dead-letters
 
+if [[ "$TARGET" != remote ]]; then
 # ---------------------------------------------------------------- carrier events in DCSA Track and Trace (ADR 0037)
 # A second shipment, in container CSQU3054383, goes from booking to delivery on the carrier simulator's events: signed
 # notifications pushed through the gateway, verified, stored and turned into milestones by logistics.
@@ -596,6 +609,10 @@ if [[ "$DCSA_TRANSPORT" != "2" ]]; then
   exit 1
 fi
 echo "     the vessel's DEPA and ARRI reached the shipment"
+
+else
+  echo "skip   carrier events: the carrier simulator and the database are inside the stack"
+fi
 
 # ---------------------------------------------------------------- reading back
 as auditor

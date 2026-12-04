@@ -48,9 +48,20 @@ def root_path() -> Path:
     return ROOT_FILE
 
 
+def remote() -> bool:
+    """FREIGHTFLOW_TARGET=remote: an environment reached through its public edge (staging), whose certificate is a
+    public one (ACM, ADR 0057): the system's roots verify it, and there is no internal root to copy out."""
+    return os.environ.get("FREIGHTFLOW_TARGET") == "remote"
+
+
 @lru_cache(maxsize=1)
 def ssl_context() -> ssl.SSLContext:
-    """Verifies the server's chain to the internal root and its name, TLS 1.2 or newer."""
+    """Verifies the server's chain to the internal root (the public roots for a remote target) and its name, TLS 1.2
+    or newer."""
+    if remote():
+        context = ssl.create_default_context()
+        context.minimum_version = ssl.TLSVersion.TLSv1_2
+        return context
     context = ssl.create_default_context(cafile=str(root_path()))
     context.minimum_version = ssl.TLSVersion.TLSv1_2
     return context
@@ -86,6 +97,12 @@ def curl_home() -> Path:
     """A directory whose .curlrc makes every curl verify against the root (export CURL_HOME=<it>). Windows' curl is
     built on Schannel: it ignores CURL_CA_BUNDLE, takes --cacert, and then asks for revocation data an internal CA
     without CRL or OCSP cannot give, so the file also says ssl-no-revoke, which other TLS backends ignore."""
+    if remote():
+        # The system's roots: an empty .curlrc, so curl keeps its own trust store.
+        home = ROOT_FILE.parent / "remote"
+        home.mkdir(parents=True, exist_ok=True)
+        (home / ".curlrc").write_text("", encoding="ascii")
+        return home
     home = root_path().parent
     (home / ".curlrc").write_text(f'cacert = "{root_path().as_posix()}"\nssl-no-revoke\n', encoding="ascii",
                                   newline="\n")
