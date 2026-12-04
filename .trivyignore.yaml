@@ -1,0 +1,16 @@
+# Trivy config findings reviewed and accepted (CI job "Security scan"). Each names its reason and is scoped to its file,
+# a path relative to the directory scanned (infra/aws, or the rendered staging manifests).
+misconfigurations:
+  - id: AWS-0040
+    paths: ["modules/eks/main.tf"]
+    statement: >-
+      ADR 0053: the EKS API endpoint is public so GitHub's hosted runners, which have no fixed addresses, can reach it;
+      access is by IAM alone through EKS access entries, with no aws-auth ConfigMap.
+  - id: AWS-0041
+    paths: ["modules/eks/main.tf"]
+    statement: Same endpoint as AWS-0040, ADR 0053; no CIDR allow-list is possible for hosted runners.
+  - id: KSV-0109
+    paths: ["db-bootstrap.yaml"]
+    statement: >-
+      The db-bootstrap ConfigMap holds the role script (ALTER ROLE ... PASSWORD :'password'), not a secret: the
+      password is read by psql from a mounted Secret file (deploy/charts/freightflow-db-bootstrap).

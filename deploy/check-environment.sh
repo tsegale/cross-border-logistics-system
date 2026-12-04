@@ -15,8 +15,14 @@ set -euo pipefail
 ENVIRONMENT="${1:?usage: check-environment.sh <environment>}"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 APPS="$ROOT/deploy/argocd/$ENVIRONMENT/apps"
-OUT="$(mktemp -d)"
-trap 'rm -rf "$OUT"' EXIT
+# RENDER_DIR keeps the rendered manifests (CI scans them with Trivy); otherwise a temporary directory.
+if [[ -n "${RENDER_DIR:-}" ]]; then
+  OUT="$RENDER_DIR"
+  mkdir -p "$OUT"
+else
+  OUT="$(mktemp -d)"
+  trap 'rm -rf "$OUT"' EXIT
+fi
 KUBECONFORM=ghcr.io/yannh/kubeconform:v0.8.0-alpine@sha256:6b90a5f23d846140ce0194fe050b1995e546eba938f3a6bf10c039dd5e24588f
 CRDS='https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json'
 

@@ -1,0 +1,233 @@
+# The AWS environments (Phase 8, section 3; ADRs 0050, 0064). Pull requests: format, validate, tflint, a security scan
+# of the OpenTofu and of what staging renders, the monthly cost difference, and a plan, posted to the pull request.
+# main: the same plan, applied only in the `staging` GitHub environment, which waits for the owner's approval.
+#
+# AWS through OIDC only (infra/aws/bootstrap): the plan role reads, the apply role is assumable only from a job bound
+# to an approved environment. Until the owner sets the repository variables AWS_PLAN_ROLE_ARN, AWS_APPLY_ROLE_ARN and
+# TF_STATE_BUCKET (docs/deployment.md), the jobs that need AWS say so and skip; the rest run on every change.
+name: Infrastructure
+
+on:
+  pull_request:
+    paths: [infra/**, deploy/**, .github/workflows/infra.yml, .trivyignore.yaml]
+  push:
+    branches: [main]
+    paths: [infra/**, .github/workflows/infra.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  # One plan or apply per ref at a time; an apply is never cancelled half way.
+  group: infra-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  TOFU_IMAGE: ghcr.io/opentofu/opentofu@sha256:5223c0208298aa2af371ed072cb2401b60823c5508e56060d0b89d60c19a691f
+  TFLINT_IMAGE: ghcr.io/terraform-linters/tflint:v0.66.0@sha256:65b9944a9274c4989492c1d79998c2801664bf8a55fddb4bd3a9e6d73a006ddc
+  INFRACOST_IMAGE: infracost/infracost:ci-0.10.54@sha256:740949ff00c29c7985a5fa629275db499ffc13a01de44454ad077748a3907ef3
+  ROOTS: infra/aws/bootstrap infra/aws/environments/staging
+
+jobs:
+  static:
+    name: OpenTofu fmt, validate, tflint
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Formatted
+        run: docker run --rm -v "$PWD:/w" -w /w "$TOFU_IMAGE" fmt -check -recursive -diff infra/aws
+      - name: Every root validates, providers from the lock files
+        run: |
+          for root in $ROOTS; do
+            docker run --rm -v "$PWD:/w" -w "/w/$root" --entrypoint sh "$TOFU_IMAGE" -c \
+              'tofu init -backend=false -input=false -lockfile=readonly > /tmp/init.log 2>&1 || { cat /tmp/init.log; exit 1; }; tofu validate -no-color'
+          done
+      - name: tflint, with the AWS ruleset
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          docker run --rm -e GITHUB_TOKEN -v "$PWD/infra/aws:/data" -w /data --entrypoint sh "$TFLINT_IMAGE" -c \
+            'tflint --init && tflint --recursive --config /data/.tflint.hcl --format compact'
+
+  security:
+    name: Security scan, OpenTofu and staging's manifests
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install Helm, checked against its published SHA-256
+        run: |
+          curl -fsSLo helm.tar.gz https://get.helm.sh/helm-v4.3.2-linux-amd64.tar.gz
+          echo "d1c0278d46beab79582d7e50f5b3dc206944ba8e577cde618513fd07daa53983  helm.tar.gz" | sha256sum -c -
+          tar -xzf helm.tar.gz linux-amd64/helm
+          sudo install -m 0755 linux-amd64/helm /usr/local/bin/helm
+          rm -rf helm.tar.gz linux-amd64
+      # What Argo CD would apply, rendered from each Application's own value files (ADR 0060).
+      - name: Render staging
+        env:
+          RENDER_DIR: rendered/staging
+        run: deploy/check-environment.sh staging
+      - name: Trivy, OpenTofu (fails on HIGH and CRITICAL; reviewed exceptions in .trivyignore.yaml)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: config
+          scan-ref: infra/aws
+          version: v0.76.1
+          severity: HIGH,CRITICAL
+          trivyignores: .trivyignore.yaml
+          exit-code: "1"
+      - name: Trivy, staging's Kubernetes manifests
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: config
+          scan-ref: rendered/staging
+          version: v0.76.1
+          severity: HIGH,CRITICAL
+          trivyignores: .trivyignore.yaml
+          exit-code: "1"
+
+  # The monthly cost of staging as designed, and its difference from the base branch, from the OpenTofu code with
+  # infracost.tfvars (no AWS credentials needed). Needs the INFRACOST_API_KEY secret, which the owner creates.
+  cost:
+    name: Infracost, the monthly difference
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      pull-requests: write
+    env:
+      INFRACOST_API_KEY: ${{ secrets.INFRACOST_API_KEY }}
+    steps:
+      - if: env.INFRACOST_API_KEY == ''
+        run: echo "::notice::INFRACOST_API_KEY is not set; no cost difference for this pull request."
+      - if: env.INFRACOST_API_KEY != ''
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: base
+      - if: env.INFRACOST_API_KEY != ''
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: head
+      - name: Breakdown of the base, difference of the head
+        if: env.INFRACOST_API_KEY != ''
+        run: |
+          run() { docker run --rm -e INFRACOST_API_KEY -v "$PWD:/w" -w "/w/$1" "$INFRACOST_IMAGE" "${@:2}"; }
+          run base breakdown --config-file infra/aws/infracost.yml --format json --out-file /w/base.json
+          run head diff --config-file infra/aws/infracost.yml --compare-to /w/base.json --format json --out-file /w/diff.json
+          run head output --path /w/diff.json --format github-comment --out-file /w/comment.md
+          cat comment.md >> "$GITHUB_STEP_SUMMARY"
+      - name: On the pull request (one comment, updated)
+        if: env.INFRACOST_API_KEY != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+        run: gh pr comment "$PR" --repo "$GITHUB_REPOSITORY" --body-file comment.md --edit-last --create-if-none
+
+  plan:
+    name: OpenTofu plan, staging
+    needs: [static]
+    if: github.event_name == 'pull_request' && vars.AWS_PLAN_ROLE_ARN != '' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      id-token: write
+      pull-requests: write
+    env:
+      TF_VAR_owner: ${{ vars.TF_VAR_OWNER }}
+      TF_VAR_monthly_budget_usd: ${{ vars.TF_VAR_MONTHLY_BUDGET_USD }}
+      TF_VAR_cluster_admin_arns: ${{ vars.TF_VAR_CLUSTER_ADMIN_ARNS }}
+      # A person's address: a secret, never a variable or a file in git.
+      TF_VAR_budget_emails: ${{ secrets.TF_VAR_BUDGET_EMAILS }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        with:
+          role-to-assume: ${{ vars.AWS_PLAN_ROLE_ARN }}
+          role-session-name: plan-pr-${{ github.event.pull_request.number }}
+          aws-region: eu-central-1
+      - name: Plan
+        env:
+          BUCKET: ${{ vars.TF_STATE_BUCKET }}
+        run: |
+          docker run --rm -v "$PWD:/w" -w /w/infra/aws/environments/staging \
+            -e AWS_ACCESS_KEY_ID -e AWS_SECRET_ACCESS_KEY -e AWS_SESSION_TOKEN -e AWS_REGION \
+            -e TF_VAR_owner -e TF_VAR_monthly_budget_usd -e TF_VAR_cluster_admin_arns -e TF_VAR_budget_emails \
+            -e TF_IN_AUTOMATION=1 --entrypoint sh "$TOFU_IMAGE" -c "
+              tofu init -input=false -lockfile=readonly -backend-config=bucket=$BUCKET -backend-config=region=eu-central-1 > /dev/null &&
+              tofu plan -input=false -no-color -lock-timeout=5m -out=staging.tfplan > /w/plan.txt; status=\$?;
+              tail -c 60000 /w/plan.txt > /w/plan-tail.txt; exit \$status"
+      - name: On the pull request (one comment, updated)
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          {
+            echo "### OpenTofu plan, staging"
+            echo
+            grep -E '^(Plan:|No changes|Error)' plan.txt || true
+            echo
+            echo '<details><summary>Plan</summary>'
+            echo
+            echo '```'
+            cat plan-tail.txt
+            echo '```'
+            echo '</details>'
+          } > plan-comment.md
+          cat plan-comment.md >> "$GITHUB_STEP_SUMMARY"
+          gh pr comment "$PR" --repo "$GITHUB_REPOSITORY" --body-file plan-comment.md
+
+  apply:
+    name: OpenTofu apply, staging (approved)
+    needs: [static, security]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.AWS_APPLY_ROLE_ARN != ''
+    runs-on: ubuntu-24.04
+    # The owner approves each apply here (environment protection: required reviewer); only a job bound to this
+    # environment can assume the apply role (its trust names environment:staging).
+    environment: staging
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      TF_VAR_owner: ${{ vars.TF_VAR_OWNER }}
+      TF_VAR_monthly_budget_usd: ${{ vars.TF_VAR_MONTHLY_BUDGET_USD }}
+      TF_VAR_cluster_admin_arns: ${{ vars.TF_VAR_CLUSTER_ADMIN_ARNS }}
+      TF_VAR_budget_emails: ${{ secrets.TF_VAR_BUDGET_EMAILS }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        with:
+          role-to-assume: ${{ vars.AWS_APPLY_ROLE_ARN }}
+          role-session-name: apply-${{ github.run_id }}
+          aws-region: eu-central-1
+      - name: Plan, then apply exactly that plan
+        env:
+          BUCKET: ${{ vars.TF_STATE_BUCKET }}
+        run: |
+          docker run --rm -v "$PWD:/w" -w /w/infra/aws/environments/staging \
+            -e AWS_ACCESS_KEY_ID -e AWS_SECRET_ACCESS_KEY -e AWS_SESSION_TOKEN -e AWS_REGION \
+            -e TF_VAR_owner -e TF_VAR_monthly_budget_usd -e TF_VAR_cluster_admin_arns -e TF_VAR_budget_emails \
+            -e TF_IN_AUTOMATION=1 --entrypoint sh "$TOFU_IMAGE" -c "
+              set -e
+              tofu init -input=false -lockfile=readonly -backend-config=bucket=$BUCKET -backend-config=region=eu-central-1 > /dev/null
+              tofu plan -input=false -no-color -lock-timeout=5m -out=staging.tfplan
+              tofu apply -input=false -no-color -lock-timeout=5m staging.tfplan
+              tofu output -json > /w/outputs.json"
+      # The addresses the charts need (ADR 0060), proposed as a pull request when they changed: what reaches the
+      # cluster is still a reviewed commit.
+      - name: The environment's aws.yaml, from the outputs
+        run: |
+          python3 scripts/aws_values.py staging outputs.json
+          rm -f outputs.json
+          if git diff --quiet deploy/environments/staging/aws.yaml; then
+            echo "aws.yaml unchanged"
+          else
+            git diff --stat
+            echo "::notice::deploy/environments/staging/aws.yaml changed; commit it from the artifact (docs/deployment.md)."
+          fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: staging-aws-yaml-${{ github.run_id }}
+          path: deploy/environments/staging/aws.yaml
+          retention-days: 7
