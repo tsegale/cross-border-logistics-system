@@ -17,3 +17,8 @@ output "apply_role_arn" {
   description = "Assumed by main's apply jobs in an approved environment (GitHub variable AWS_APPLY_ROLE_ARN)."
   value       = aws_iam_role.apply.arn
 }
+
+output "verify_role_arn" {
+  description = "Assumed by the post-deploy check in the staging-verify environment (GitHub variable AWS_VERIFY_ROLE_ARN)."
+  value       = aws_iam_role.verify.arn
+}

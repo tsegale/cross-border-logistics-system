@@ -186,6 +186,32 @@ resource "aws_iam_role_policy" "plan_state" {
   policy = data.aws_iam_policy_document.state_access.json
 }
 
+# A plan refreshes every aws_secretsmanager_secret_version, which reads its value. The same values are in the state,
+# which this role already decrypts, so reading them from Secrets Manager discloses nothing more (docs/threat-model.md).
+data "aws_iam_policy_document" "plan_secrets" {
+  statement {
+    sid       = "RefreshFreightFlowSecrets"
+    actions   = ["secretsmanager:GetSecretValue"]
+    resources = ["arn:${data.aws_partition.current.partition}:secretsmanager:${var.region}:${local.account_id}:secret:freightflow/*"]
+  }
+  statement {
+    sid       = "DecryptThemThroughSecretsManager"
+    actions   = ["kms:Decrypt"]
+    resources = ["arn:${data.aws_partition.current.partition}:kms:${var.region}:${local.account_id}:key/*"]
+    condition {
+      test     = "StringEquals"
+      variable = "kms:ViaService"
+      values   = ["secretsmanager.${var.region}.amazonaws.com"]
+    }
+  }
+}
+
+resource "aws_iam_role_policy" "plan_secrets" {
+  name   = "refresh-secrets"
+  role   = aws_iam_role.plan.id
+  policy = data.aws_iam_policy_document.plan_secrets.json
+}
+
 # Applies from main, only through a GitHub environment that needs the owner's approval (environment:<name> in the
 # token's subject, which GitHub sets only for a job bound to that environment).
 data "aws_iam_policy_document" "apply_trust" {
@@ -247,7 +273,7 @@ data "aws_iam_policy_document" "apply_iam" {
     sid       = "NotTheCiRoles"
     effect    = "Deny"
     actions   = ["iam:*"]
-    resources = [aws_iam_role.plan.arn, "arn:${data.aws_partition.current.partition}:iam::${local.account_id}:role/freightflow-ci-apply"]
+    resources = [aws_iam_role.plan.arn, aws_iam_role.verify.arn, "arn:${data.aws_partition.current.partition}:iam::${local.account_id}:role/freightflow-ci-apply"]
   }
 }
 
@@ -255,4 +281,58 @@ resource "aws_iam_role_policy" "apply_iam" {
   name   = "own-iam"
   role   = aws_iam_role.apply.id
   policy = data.aws_iam_policy_document.apply_iam.json
+}
+
+# After a deploy, the smoke test and the invariant audit run against staging through its public edge (section 3): the
+# job needs the realm's demo logins and nothing else. Its own role, assumable only from the staging-verify environment
+# (no approval: it changes nothing), may read that one secret, decrypting it only through Secrets Manager.
+data "aws_iam_policy_document" "verify_trust" {
+  statement {
+    actions = ["sts:AssumeRoleWithWebIdentity"]
+    principals {
+      type        = "Federated"
+      identifiers = [aws_iam_openid_connect_provider.github.arn]
+    }
+    condition {
+      test     = "StringEquals"
+      variable = "token.actions.githubusercontent.com:aud"
+      values   = ["sts.amazonaws.com"]
+    }
+    condition {
+      test     = "StringEquals"
+      variable = "token.actions.githubusercontent.com:sub"
+      values   = ["repo:${local.repository}:environment:staging-verify"]
+    }
+  }
+}
+
+resource "aws_iam_role" "verify" {
+  name                 = "freightflow-ci-verify"
+  description          = "Smoke test and invariant audit of staging after a deploy, from ${local.repository}"
+  assume_role_policy   = data.aws_iam_policy_document.verify_trust.json
+  max_session_duration = 3600
+}
+
+data "aws_iam_policy_document" "verify" {
+  statement {
+    sid       = "TheRealmsDemoLogins"
+    actions   = ["secretsmanager:GetSecretValue"]
+    resources = ["arn:${data.aws_partition.current.partition}:secretsmanager:${var.region}:${local.account_id}:secret:freightflow/staging/keycloak/realm-*"]
+  }
+  statement {
+    sid       = "DecryptThroughSecretsManager"
+    actions   = ["kms:Decrypt"]
+    resources = ["arn:${data.aws_partition.current.partition}:kms:${var.region}:${local.account_id}:key/*"]
+    condition {
+      test     = "StringEquals"
+      variable = "kms:ViaService"
+      values   = ["secretsmanager.${var.region}.amazonaws.com"]
+    }
+  }
+}
+
+resource "aws_iam_role_policy" "verify" {
+  name   = "realm-logins"
+  role   = aws_iam_role.verify.id
+  policy = data.aws_iam_policy_document.verify.json
 }
