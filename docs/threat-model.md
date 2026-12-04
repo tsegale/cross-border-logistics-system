@@ -259,3 +259,18 @@ Residual: Keycloak is a single point of failure for logins; an outage longer tha
 customers whose tokens expire (docs/chaos/keycloak-down.md). Redis down stops bookings, by the choice to fail closed
 (ADR 0017). An expired certificate refuses new connections while pooled ones keep working, so callers fail unevenly;
 the 6 h expiry alert is the control. Production runs Keycloak and Redis replicated (Phase 8).
+
+## 15. CI/CD and the cloud boundary (Phase 8)
+
+| STRIDE | Threat | Control | Proof |
+| --- | --- | --- | --- |
+| Spoofing | A workflow outside this repository, or a fork's pull request, assumes an AWS role | OIDC trust on the exact subject: `repo:<this repo>:pull_request` for the plan role, `environment:staging` for apply, `environment:staging-verify` for verify; GitHub gives fork pull requests no token (ADR 0064) | `infra/aws/bootstrap`, the roles' trust policies |
+| Elevation of privilege | A change applies to AWS without review | Apply runs only from main, in the `staging` environment, which needs the owner's approval; the apply role's trust names that environment, so no other job can assume it | GitHub environment protection; ADR 0064 |
+| Elevation of privilege | Code from a dependency update runs with AWS credentials before the owner reads it (a provider, an action) | The plan job never runs for Dependabot's pull requests: GitHub's documentation lets a Dependabot run raise its token's permissions and does not rule out `id-token: write`, so no credential is offered; such a change is planned by the owner. A custom OIDC subject with `job_workflow_ref` was not chosen: on a pull request it names the pull request's own workflow file, so it would not stop a workflow that edits itself | The plan job's condition in `.github/workflows/infra.yml` |
+| Information disclosure | Generated passwords leak through OpenTofu's state or a plan (an artifact, a log, the plan role) | Every generated password is an ephemeral `random_password` written through write-only arguments (`secret_string_wo`, ElastiCache `passwords_wo`): in Secrets Manager and on the user, never in state or plan. The plan role reads no secret value: a refresh of a write-only version lists version ids only | `scripts/check_plan_secrets.py` on the code (every pull request) and on each plan's state (the plan job) |
+| Elevation of privilege | The apply role widens its own or the CI roles' rights | IAM only on `freightflow-*` roles and policies, with an explicit deny on the plan, verify and apply roles | `infra/aws/bootstrap`, statement `NotTheCiRoles` |
+| Tampering | The state is altered or read in transit | One bucket, versioned, TLS only, KMS at rest with its own key; environments add OpenTofu's AES-GCM encryption with a KMS data key; the bootstrap's own state holds no secret and has the bucket's encryption | ADR 0050; docs/deployment.md, step 1 |
+
+Residual: the plan role can read everything ReadOnlyAccess allows in the account, including resource metadata of
+other projects in it; the account is FreightFlow's alone. The plan's JSON (state values included) exists only on the
+runner, for the secret check, and is deleted after it.

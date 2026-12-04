@@ -19,11 +19,31 @@ in GitHub.
   `output --format github-comment`).
 
 ## Decision
-- **OIDC, three roles** (`infra/aws/bootstrap`): `freightflow-ci-plan` for pull requests (read-only, plus the state's
-  lock and key, and the FreightFlow secrets a plan's refresh reads, which the state it decrypts holds anyway);
+- **OIDC, three roles** (`infra/aws/bootstrap`): `freightflow-ci-plan` for pull requests (`ReadOnlyAccess`, plus the
+  state's objects and key, and no secret value: see the next point);
   `freightflow-ci-apply` only from a job bound to the `staging` environment (power user, IAM only on its own
   `freightflow-*` roles, never on the CI roles); `freightflow-ci-verify` only from `staging-verify`, reading the
   realm's demo logins and nothing else. Fork pull requests get no AWS at all.
+- **No generated secret in the state.** Every password OpenTofu generates (the database roles', the realm's, the
+  Valkey user's) is an ephemeral `random_password` (random provider 3.9.1) written through write-only arguments:
+  `secret_string_wo` with `secret_string_wo_version` on the Secrets Manager versions, and `passwords_wo` with
+  `passwords_wo_version` on the ElastiCache user (AWS provider 6.74.0; OpenTofu supports write-only arguments from
+  1.11, and 1.13.11 is pinned). Raising `password_version` rotates them at the next apply. A refresh of such a version
+  calls `ListSecretVersionIds`, not `GetSecretValue` (the provider at v6.74.0 reads the value only when
+  `has_secret_string_wo` is false), and `ReadOnlyAccess` (v192) already allows `secretsmanager:List*` and
+  `elasticache:Describe*`, so the plan role needs no secret permission at all. `scripts/check_plan_secrets.py` fails a
+  pull request whose code has a managed `random_password` or `random_string`, and a plan whose prior or planned
+  state holds one, or a value in `secret_string`, `secret_binary`, `passwords` or `password`.
+- **Dependabot's pull requests get no plan.** GitHub documents that Dependabot-triggered runs are treated like forks,
+  with a read-only token that the workflow's `permissions` may raise; it does not say whether `id-token: write` is
+  then honoured, nor whether `vars` reach them. Taken as possible, so the plan job's condition excludes
+  `dependabot[bot]`: an update's new provider or action never runs with AWS credentials before the owner has read it.
+  A custom OIDC subject including `job_workflow_ref` was considered and not taken: on a pull request it names the pull
+  request's own workflow file, so it would not stop a workflow that edits itself, while costing a repository setting
+  outside git.
+- **The bootstrap's state in its own bucket**: the first apply uses a local backend through a gitignored override;
+  `tofu init -migrate-state` then moves it to `bootstrap/terraform.tfstate`. It holds no secret, so it has the bucket's
+  KMS encryption and no OpenTofu encryption block (whose key the bootstrap itself creates).
 - **Every pull request that touches infrastructure or deployment** (`.github/workflows/infra.yml`): `tofu fmt`,
   `validate` of each root with its lock file, tflint with the AWS ruleset; Trivy on the OpenTofu and on staging's
   rendered manifests, failing on HIGH or CRITICAL, with three reviewed exceptions, each with its reason and path; the
