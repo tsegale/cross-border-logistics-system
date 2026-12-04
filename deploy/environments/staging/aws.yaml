@@ -1,10 +1,14 @@
 # Written by scripts/aws_values.py from infra/aws/environments/staging's outputs; do not edit by hand.
 # Addresses and identifiers only, no secret (ADR 0060). Placeholders until the environment's first apply: the
 # .invalid hosts and the zero account never resolve, so nothing reaches anywhere before the real values are here.
+vpcId: vpc-00000000000000000
 aws:
   enabled: true
   region: eu-central-1
   kmsKeyArn: arn:aws:kms:eu-central-1:000000000000:key/00000000-0000-0000-0000-000000000000
+  clusterSecurityGroupId: sg-00000000000000000
+  certificateArn: arn:aws:acm:eu-central-1:000000000000:certificate/00000000-0000-0000-0000-000000000000
+  webAclArn: arn:aws:wafv2:eu-central-1:000000000000:regional/webacl/pending-first-apply/00000000-0000-0000-0000-000000000000
   secretsPrefix: freightflow/staging
   postgres:
     banking: { host: banking.pending-first-apply.invalid, masterSecret: arn:aws:secretsmanager:eu-central-1:000000000000:secret:pending-banking }

@@ -3,6 +3,9 @@ image:
   # Promoted by digest (ADR 0060): a commit that changes this line is the deploy.
   digest: sha256:e3a538411be7b38fbb2d7377b0743bb08d4f1e5f87ab4dc433947a56767280fc
 replicas: 2
+ingress:
+  enabled: true
+  host: api.staging.freightflow.mrparata.codes
 autoscaling:
   enabled: true
 env:
@@ -22,7 +25,8 @@ networkPolicy:
   # Only the load balancer reaches it (target type ip, ADR 0057), from the public subnets.
   ingress:
     - from: [{ ipBlock: { cidr: 10.40.240.0/24 } }, { ipBlock: { cidr: 10.40.241.0/24 } }, { ipBlock: { cidr: 10.40.242.0/24 } }]
-      ports: [{ port: 8080, protocol: TCP }]
+      # 8085: the balancer's health check on the management port.
+      ports: [{ port: 8080, protocol: TCP }, { port: 8085, protocol: TCP }]
   extraEgress:
     - to: [{ ipBlock: { cidr: 10.40.0.0/20 } }, { ipBlock: { cidr: 10.40.16.0/20 } }, { ipBlock: { cidr: 10.40.32.0/20 } }]
       ports: [{ port: 6379, protocol: TCP }]

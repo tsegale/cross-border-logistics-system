@@ -62,3 +62,13 @@ output "secrets_prefix" {
 output "region" {
   value = var.region
 }
+
+output "cluster_security_group_id" {
+  description = "The security group Karpenter's nodes join (EC2NodeClass): RDS and ElastiCache admit it."
+  value       = module.eks.cluster_security_group_id
+}
+
+output "vpc_id" {
+  description = "For the AWS Load Balancer Controller, which cannot read it from the nodes' metadata (hop limit 1)."
+  value       = module.network.vpc_id
+}

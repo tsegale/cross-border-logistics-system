@@ -1,0 +1,8 @@
+apiVersion: v2
+name: freightflow-nodes
+description: >-
+  The workload nodes Karpenter launches (ADR 0053): one EC2NodeClass (AL2023 on Graviton, pinned AMI release,
+  encrypted gp3, IMDSv2 with hop limit 1) and one NodePool (arm64, on-demand, c/m/r 7g and 8g, large to 2xlarge,
+  three zones, consolidation, 30-day replacement).
+type: application
+version: 0.1.0

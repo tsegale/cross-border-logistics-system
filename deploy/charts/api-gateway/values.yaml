@@ -12,6 +12,13 @@ image:
 
 replicas: 2
 # CPU-bound under load (docs/benchmarks/knee.md): scaled on CPU.
+# The public ALB (templates/ingress.yaml), on AWS only; certificate and WAF from the environment's aws.yaml.
+ingress:
+  enabled: false
+  host: ""
+  sslPolicy: ELBSecurityPolicy-TLS13-1-2-Res-PQ-2025-09
+aws: {}
+
 autoscaling:
   enabled: true
   minReplicas: 2

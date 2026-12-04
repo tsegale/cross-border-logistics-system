@@ -109,6 +109,15 @@ module "edge" {
   carrier_source_cidrs = var.carrier_source_cidrs
 }
 
+# The ALB's and DNS's controllers, as their own Pod Identity roles (ADR 0057).
+module "edge_controllers" {
+  source       = "../../modules/edge-controllers"
+  name         = local.name
+  cluster_name = module.eks.cluster_name
+  zone_id      = module.edge.zone_id
+  zone_name    = var.dns_zone
+}
+
 module "budget" {
   source            = "../../modules/budget"
   name              = local.name

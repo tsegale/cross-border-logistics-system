@@ -1,0 +1,35 @@
+# The AWS Load Balancer Controller v3.7.1 (chart 3.7.1): the gateway's Ingress becomes the ALB with WAF (ADR 0057).
+# Its role comes through EKS Pod Identity; the VPC from the environment's aws.yaml, since pods cannot read the nodes'
+# metadata (hop limit 1, ADR 0053).
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: aws-load-balancer-controller
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "-20"
+  finalizers: [resources-finalizer.argocd.argoproj.io]
+spec:
+  project: freightflow
+  destination: { server: https://kubernetes.default.svc, namespace: kube-system }
+  sources:
+    - repoURL: https://aws.github.io/eks-charts
+      chart: aws-load-balancer-controller
+      targetRevision: 3.7.1
+      helm:
+        valueFiles: [$values/deploy/environments/staging/aws.yaml]
+        valuesObject:
+          clusterName: freightflow-staging
+          region: eu-central-1
+          replicaCount: 2
+          serviceAccount: { create: true, name: aws-load-balancer-controller }
+          podDisruptionBudget: { maxUnavailable: 1 }
+          # Only Ingresses: no Service of type LoadBalancer exists, so its mutating webhook is not installed.
+          enableServiceMutatorWebhook: false
+    - repoURL: https://github.com/tsegale/cross-border-logistics-system.git
+      targetRevision: main
+      ref: values
+  syncPolicy:
+    automated: { prune: true, selfHeal: true }
+    syncOptions: [ServerSideApply=true]
+    retry: { limit: 5, backoff: { duration: 10s, factor: 2, maxDuration: 3m } }
