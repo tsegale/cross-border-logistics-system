@@ -43,6 +43,11 @@ jobs:
             docker run --rm -v "$PWD:/w" -w "/w/$root" --entrypoint sh "$TOFU_IMAGE" -c \
               'tofu init -backend=false -input=false -lockfile=readonly > /tmp/init.log 2>&1 || { cat /tmp/init.log; exit 1; }; tofu validate -no-color'
           done
+      # ADR 0064: generated passwords are ephemeral and written only through write-only arguments.
+      - name: No generated secret kept in the state, by the code
+        run: |
+          python3 scripts/check_plan_secrets.py --self-test
+          python3 scripts/check_plan_secrets.py --code infra/aws
       - name: tflint, with the AWS ruleset
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -127,7 +132,13 @@ jobs:
   plan:
     name: OpenTofu plan, staging
     needs: [static]
-    if: github.event_name == 'pull_request' && vars.AWS_PLAN_ROLE_ARN != '' && github.event.pull_request.head.repo.full_name == github.repository
+    # Not for fork pull requests (no token for them anyway), and not for Dependabot's: its updates run code the owner has
+    # not reviewed yet (a provider, an action), and GitHub's documentation does not rule out an OIDC token for them, so
+    # no AWS credential is offered at all (ADR 0064, docs/threat-model.md). The owner plans such a change by hand.
+    if: >-
+      github.event_name == 'pull_request' && vars.AWS_PLAN_ROLE_ARN != '' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.user.login != 'dependabot[bot]' && github.actor != 'dependabot[bot]'
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -156,7 +167,14 @@ jobs:
             -e TF_IN_AUTOMATION=1 --entrypoint sh "$TOFU_IMAGE" -c "
               tofu init -input=false -lockfile=readonly -backend-config=bucket=$BUCKET -backend-config=region=eu-central-1 > /dev/null &&
               tofu plan -input=false -no-color -lock-timeout=5m -out=staging.tfplan > /w/plan.txt; status=\$?;
-              tail -c 60000 /w/plan.txt > /w/plan-tail.txt; exit \$status"
+              tail -c 60000 /w/plan.txt > /w/plan-tail.txt;
+              [ \$status -ne 0 ] || tofu show -json staging.tfplan > /w/plan.json; exit \$status"
+      # The state the plan read and the one it would leave hold no generated secret (ADR 0064). The plan's JSON holds
+      # the state's values: it is deleted here and never uploaded.
+      - name: No generated secret in the state, by the plan
+        run: |
+          python3 scripts/check_plan_secrets.py --plan plan.json
+          rm -f plan.json
       - name: On the pull request (one comment, updated)
         if: always()
         env:
