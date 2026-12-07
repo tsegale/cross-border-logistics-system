@@ -7,6 +7,9 @@ aws: {}
 # starts; a rotated database password reaches a running service on its next restart.
 refreshInterval: 1h
 
+# Other namespaces whose ExternalSecrets may use the store: observability, for Alertmanager's (ADR 0065).
+extraNamespaces: [observability]
+
 # The services' databases (owner and runtime role) and Keycloak's (owner only).
 databases: [banking, logistics, notification]
 
