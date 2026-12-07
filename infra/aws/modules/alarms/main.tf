@@ -13,11 +13,13 @@ resource "aws_sns_topic" "alerts" {
   kms_master_key_id = var.kms_key_arn
 }
 
+# By position, not by address: the addresses are sensitive and would otherwise name the resources in every plan. Only
+# how many there are is revealed.
 resource "aws_sns_topic_subscription" "email" {
-  for_each  = toset(var.emails)
+  count     = nonsensitive(length(var.emails))
   topic_arn = aws_sns_topic.alerts.arn
   protocol  = "email"
-  endpoint  = each.value
+  endpoint  = var.emails[count.index]
 }
 
 data "aws_iam_policy_document" "alerts" {
