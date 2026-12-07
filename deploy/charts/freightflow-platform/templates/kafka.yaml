@@ -99,7 +99,7 @@ spec:
               matchExpressions:
                 - key: app.kubernetes.io/name
                   operator: In
-                  values: [banking-service, logistics-service, notification-service, otel-collector]
+                  values: [banking-service, logistics-service, notification-service, otel-collector, otel-gateway]
           - podSelector:
               matchLabels:
                 strimzi.io/cluster: {{ $name }}

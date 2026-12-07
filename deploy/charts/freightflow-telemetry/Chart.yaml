@@ -1,0 +1,9 @@
+apiVersion: v2
+name: freightflow-telemetry
+description: >-
+  The OpenTelemetry Collector in the cluster (section 4, ADR 0065), as an agent on every node and a gateway behind it:
+  the services send OTLP to the agent on their node, the agent sends each trace whole to one gateway replica (by trace
+  id), and the gateway redacts, samples by tail and exports to Tempo, Loki and Prometheus, and reads Kafka's consumer
+  lag and the databases' statistics as their monitoring users, as the laptop's collector does.
+type: application
+version: 0.1.0

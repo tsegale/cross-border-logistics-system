@@ -1,0 +1,201 @@
+{{- /* The two collectors' configurations. The gateway's pipelines are the laptop's (infra/observability/otel-
+       collector.yaml): the same redaction, log-body masking, tail sampling and Kafka units; only the receivers that read
+       Docker or certificate files are left to the cluster's own sources (cAdvisor, cert-manager, ADR 0065). */ -}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: otel-agent
+data:
+  config.yaml: |
+    extensions:
+      health_check:
+        endpoint: 0.0.0.0:13133
+    receivers:
+      # The services on this node send here (the otel-agent Service, internalTrafficPolicy Local), over TLS with the
+      # agent's certificate, which they verify against the internal root by name (ADR 0040).
+      otlp:
+        protocols:
+          http:
+            endpoint: 0.0.0.0:4318
+            tls:
+              cert_file: /tls/tls.crt
+              key_file: /tls/tls.key
+              min_version: "1.2"
+              reload_interval: 1m
+    processors:
+      memory_limiter:
+        check_interval: 1s
+        limit_percentage: 80
+        spike_limit_percentage: 20
+      batch:
+        timeout: 1s
+        send_batch_size: 1024
+    exporters:
+      # Every span of a trace to the same gateway replica, so its tail sampling sees the whole trace (ADR 0031). The
+      # replicas are found through the headless Service; each presents the otel-gateway certificate.
+      loadbalancing:
+        routing_key: traceID
+        protocol:
+          otlp:
+            tls:
+              ca_file: /tls/ca.crt
+              server_name_override: otel-gateway
+        resolver:
+          dns:
+            hostname: otel-gateway-replicas.{{ .Release.Namespace }}.svc.cluster.local
+            port: 4317
+    service:
+      extensions: [health_check]
+      telemetry:
+        metrics:
+          level: normal
+          readers:
+            - pull:
+                exporter:
+                  prometheus:
+                    host: 0.0.0.0
+                    port: 8888
+      pipelines:
+        traces:
+          receivers: [otlp]
+          processors: [memory_limiter, batch]
+          exporters: [loadbalancing]
+        logs:
+          receivers: [otlp]
+          processors: [memory_limiter, batch]
+          exporters: [loadbalancing]
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: otel-gateway
+data:
+  config.yaml: |
+    extensions:
+      health_check:
+        endpoint: 0.0.0.0:13133
+    receivers:
+      otlp:
+        protocols:
+          grpc:
+            endpoint: 0.0.0.0:4317
+            tls:
+              cert_file: /tls/tls.crt
+              key_file: /tls/tls.key
+              min_version: "1.2"
+              reload_interval: 1m
+      {{- range $db, $host := .Values.databases }}
+      # Statistics only, as the monitoring role (pg_monitor, ADR 0041), verified by name.
+      postgresql/{{ $db }}:
+        endpoint: {{ tpl $host $ }}:5432
+        transport: tcp
+        username: monitoring
+        password: ${env:DB_MONITORING_PASSWORD}
+        databases: [{{ $db }}]
+        collection_interval: 15s
+        tls:
+          ca_file: /db-ca/ca.pem
+      {{- end }}
+      # Consumer lag per group and partition, as the describe-only monitoring user (ADR 0022), as on the laptop.
+      kafka_metrics:
+        brokers: [{{ .Values.kafka.bootstrap }}]
+        protocol_version: 3.9.0
+        scrapers: [brokers, topics, consumers]
+        topic_match: ^freightflow\..*
+        collection_interval: 15s
+        auth:
+          sasl:
+            username: monitoring
+            password: ${env:KAFKA_MONITORING_PASSWORD}
+            mechanism: SCRAM-SHA-512
+        tls:
+          ca_file: /tls/ca.crt
+    processors:
+      memory_limiter:
+        check_interval: 1s
+        limit_percentage: 80
+        spike_limit_percentage: 20
+      redaction:
+        allow_all_keys: true
+        blocked_values:
+          - "[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}"
+          - "(?i)bearer\\s+[A-Za-z0-9._~+/-]+=*"
+          - "eyJ[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+\\.[A-Za-z0-9_-]+"
+        blocked_key_patterns:
+          - "(?i).*authorization.*"
+          - "(?i).*password.*"
+        summary: info
+      transform/log_bodies:
+        log_statements:
+          - context: log
+            statements:
+              - replace_pattern(log.body, "[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}", "****")
+              - replace_pattern(log.body, "(?i)bearer\\s+[A-Za-z0-9._~+/-]+=*", "****")
+      tail_sampling:
+        decision_wait: 10s
+        num_traces: 20000
+        expected_new_traces_per_sec: 20
+        decision_cache:
+          sampled_cache_size: 20000
+          non_sampled_cache_size: 20000
+        policies:
+          - name: errors
+            type: status_code
+            status_code:
+              status_codes: [ERROR]
+          - name: slow
+            type: latency
+            latency:
+              threshold_ms: 2000
+          - name: money-moved
+            type: string_attribute
+            string_attribute:
+              key: freightflow.money.moved
+              values: ["true"]
+          - name: the-rest
+            type: probabilistic
+            probabilistic:
+              sampling_percentage: {{ .Values.gateway.samplingPercentage }}
+      transform/kafka_units:
+        metric_statements:
+          - context: metric
+            statements:
+              - set(metric.unit, "{record}") where IsMatch(metric.name, "^kafka\\.consumer_group\\.lag")
+      batch:
+        timeout: 1s
+        send_batch_size: 1024
+    exporters:
+      otlp/tempo:
+        endpoint: {{ .Values.backends.tempo | replace "tempo:" (printf "tempo.%s.svc:" .Values.backends.namespace) }}
+        tls:
+          insecure: true
+      otlphttp/loki:
+        endpoint: {{ .Values.backends.loki | replace "loki:" (printf "loki.%s.svc:" .Values.backends.namespace) }}
+      prometheus_remote_write:
+        endpoint: {{ .Values.backends.prometheus | replace "prometheus-operated:" (printf "prometheus-operated.%s.svc:" .Values.backends.namespace) }}
+        resource_to_telemetry_conversion:
+          enabled: true
+    service:
+      extensions: [health_check]
+      telemetry:
+        metrics:
+          level: normal
+          readers:
+            - pull:
+                exporter:
+                  prometheus:
+                    host: 0.0.0.0
+                    port: 8888
+      pipelines:
+        traces:
+          receivers: [otlp]
+          processors: [memory_limiter, redaction, tail_sampling, batch]
+          exporters: [otlp/tempo]
+        logs:
+          receivers: [otlp]
+          processors: [memory_limiter, redaction, transform/log_bodies, batch]
+          exporters: [otlphttp/loki]
+        metrics:
+          receivers: [{{ range $db, $_ := .Values.databases }}postgresql/{{ $db }}, {{ end }}kafka_metrics]
+          processors: [memory_limiter, transform/kafka_units, batch]
+          exporters: [prometheus_remote_write]
