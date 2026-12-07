@@ -119,6 +119,21 @@ module "edge_controllers" {
   cluster_name = module.eks.cluster_name
 }
 
+# CloudWatch alarms for what only AWS sees, mailed to the budget's addresses (ADR 0065).
+module "alarms" {
+  source                      = "../../modules/alarms"
+  name                        = local.name
+  region                      = var.region
+  kms_key_arn                 = module.kms.key_arn
+  emails                      = var.budget_emails
+  databases                   = toset(keys(var.databases))
+  valkey_replication_group_id = module.valkey.replication_group_id
+  load_balancer_arn_suffix    = module.edge.load_balancer_arn_suffix
+  target_group_arn_suffix     = module.edge.target_group_arn_suffix
+  web_acl_name                = module.edge.web_acl_name
+  nat_gateway_id              = module.network.nat_gateway_id
+}
+
 module "budget" {
   source            = "../../modules/budget"
   name              = local.name

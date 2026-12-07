@@ -20,3 +20,8 @@ output "public_subnet_ids" {
   description = "The load balancer only: one per zone."
   value       = [for zone in local.zones : aws_subnet.public[zone].id]
 }
+
+output "nat_gateway_id" {
+  description = "The regional NAT gateway, for its CloudWatch alarms (module alarms)."
+  value       = aws_nat_gateway.this.id
+}
