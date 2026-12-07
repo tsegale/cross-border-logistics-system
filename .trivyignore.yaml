@@ -19,3 +19,8 @@ misconfigurations:
     statement: >-
       ADR 0057: the gateway's load balancer is the public edge, internet-facing by design, behind the WAF, HTTPS only
       (port 80 only redirects), and it forwards to the gateway's pods alone.
+  - id: KSV-0109
+    paths: ["telemetry.yaml"]
+    statement: >-
+      The otel-gateway ConfigMap's "password:" lines are ${env:...} references; the values come from mounted Secrets
+      (the Kafka and database monitoring users), never the ConfigMap (deploy/charts/freightflow-telemetry).
