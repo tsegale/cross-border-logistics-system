@@ -1,0 +1,24 @@
+# The OpenTelemetry Collector: an agent per node and a gateway behind it, in the application's namespace (ADR 0065).
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: telemetry
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "-8"
+  finalizers: [resources-finalizer.argocd.argoproj.io]
+spec:
+  project: freightflow
+  destination: { server: https://kubernetes.default.svc, namespace: freightflow }
+  source:
+    repoURL: https://github.com/tsegale/cross-border-logistics-system.git
+    targetRevision: main
+    path: deploy/charts/freightflow-telemetry
+    helm:
+      valueFiles:
+        - ../../environments/staging/aws.yaml
+        - ../../environments/staging/telemetry.yaml
+  syncPolicy:
+    automated: { prune: true, selfHeal: true }
+    syncOptions: [ServerSideApply=true]
+    retry: { limit: 5, backoff: { duration: 10s, factor: 2, maxDuration: 3m } }

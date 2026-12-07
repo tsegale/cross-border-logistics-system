@@ -1,0 +1,23 @@
+# FreightFlow's rules, dashboards, ServiceMonitors and Alertmanager configuration (ADR 0065).
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: observability
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "-6"
+  finalizers: [resources-finalizer.argocd.argoproj.io]
+spec:
+  project: freightflow
+  destination: { server: https://kubernetes.default.svc, namespace: freightflow }
+  source:
+    repoURL: https://github.com/tsegale/cross-border-logistics-system.git
+    targetRevision: main
+    path: deploy/charts/freightflow-observability
+    helm:
+      valueFiles:
+        - ../../environments/staging/aws.yaml
+  syncPolicy:
+    automated: { prune: true, selfHeal: true }
+    syncOptions: [ServerSideApply=true]
+    retry: { limit: 5, backoff: { duration: 10s, factor: 2, maxDuration: 3m } }

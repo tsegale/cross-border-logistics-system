@@ -17,6 +17,8 @@ spec:
     - public.ecr.aws/karpenter
     - https://aws.github.io/eks-charts
     - https://kedacore.github.io/charts
+    - https://prometheus-community.github.io/helm-charts
+    - https://grafana-community.github.io/helm-charts
   destinations:
     - { server: https://kubernetes.default.svc, namespace: argocd }
     - { server: https://kubernetes.default.svc, namespace: cert-manager }
@@ -25,6 +27,7 @@ spec:
     - { server: https://kubernetes.default.svc, namespace: external-secrets }
     - { server: https://kubernetes.default.svc, namespace: kyverno }
     - { server: https://kubernetes.default.svc, namespace: keda }
+    - { server: https://kubernetes.default.svc, namespace: observability }
     # Karpenter and the load balancer controller run in kube-system, where their Pod Identity associations point;
     # KEDA's metrics adapter binds to the API server's authentication reader there.
     - { server: https://kubernetes.default.svc, namespace: kube-system }
