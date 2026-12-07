@@ -81,6 +81,12 @@ resource "aws_secretsmanager_secret" "smtp" {
   kms_key_id = var.kms_key_arn
 }
 
+# Filled by hand: {"to": "..."}, where Alertmanager sends alerts (ADR 0065): a person's address, so never in git.
+resource "aws_secretsmanager_secret" "alerting" {
+  name       = "${local.prefix}/alerting"
+  kms_key_id = var.kms_key_arn
+}
+
 # Filled by hand: {"secret": "..."}, the Notification-Signature key agreed with the carrier (ADR 0037).
 resource "aws_secretsmanager_secret" "dcsa_carrier" {
   name       = "${local.prefix}/dcsa/carrier-kalahari-freight"
@@ -111,7 +117,7 @@ data "aws_iam_policy_document" "external_secrets" {
     resources = concat(
       [for secret in concat(values(aws_secretsmanager_secret.database), [
         aws_secretsmanager_secret.monitoring, aws_secretsmanager_secret.realm, aws_secretsmanager_secret.smtp,
-        aws_secretsmanager_secret.dcsa_carrier,
+        aws_secretsmanager_secret.dcsa_carrier, aws_secretsmanager_secret.alerting,
       ]) : secret.arn],
       var.readable_secret_arns,
     )
