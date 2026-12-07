@@ -1,0 +1,226 @@
+{{- define "freightflow-telemetry.pod" -}}
+{{- $role := .role }}
+{{- $root := .root }}
+automountServiceAccountToken: false
+enableServiceLinks: false
+securityContext:
+  runAsNonRoot: true
+  runAsUser: 10001
+  runAsGroup: 10001
+  fsGroup: 10001
+  seccompProfile: { type: RuntimeDefault }
+containers:
+  - name: collector
+    image: {{ $root.Values.image }}
+    args: ["--config=/conf/config.yaml"]
+    securityContext:
+      allowPrivilegeEscalation: false
+      readOnlyRootFilesystem: true
+      capabilities: { drop: ["ALL"] }
+    {{- if eq $role "gateway" }}
+    env:
+      - name: KAFKA_MONITORING_PASSWORD
+        valueFrom: { secretKeyRef: { name: monitoring, key: password } }
+      {{- if $root.Values.databases }}
+      - name: DB_MONITORING_PASSWORD
+        valueFrom: { secretKeyRef: { name: db-monitoring, key: password } }
+      {{- end }}
+    {{- end }}
+    ports:
+      - { name: {{ eq $role "gateway" | ternary "otlp-grpc" "otlp-http" }}, containerPort: {{ eq $role "gateway" | ternary 4317 4318 }} }
+      - { name: metrics, containerPort: 8888 }
+    readinessProbe:
+      httpGet: { path: /, port: 13133 }
+      periodSeconds: 5
+    livenessProbe:
+      httpGet: { path: /, port: 13133 }
+      periodSeconds: 10
+    resources:
+      requests:
+        cpu: {{ index $root.Values $role "cpu" }}
+        memory: {{ index $root.Values $role "memory" }}
+      limits:
+        memory: {{ index $root.Values $role "memory" }}
+    volumeMounts:
+      - { name: conf, mountPath: /conf, readOnly: true }
+      - { name: tls, mountPath: /tls, readOnly: true }
+      {{- if and (eq $role "gateway") $root.Values.databases }}
+      - { name: db-ca, mountPath: /db-ca, readOnly: true }
+      {{- end }}
+volumes:
+  - name: conf
+    configMap: { name: otel-{{ $role }} }
+  - name: tls
+    secret: { secretName: otel-{{ $role }}-tls, defaultMode: 0440 }
+  {{- if and (eq $role "gateway") $root.Values.databases }}
+  - name: db-ca
+    {{- if $root.Values.databaseCa.configMap }}
+    configMap: { name: {{ $root.Values.databaseCa.configMap }}, items: [{ key: {{ $root.Values.databaseCa.key }}, path: ca.pem }] }
+    {{- else }}
+    secret: { secretName: {{ $root.Values.databaseCa.secret }}, items: [{ key: {{ $root.Values.databaseCa.key }}, path: ca.pem }] }
+    {{- end }}
+  {{- end }}
+{{- end }}
+{{- range $role := list "agent" "gateway" }}
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: otel-{{ $role }}
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+spec:
+  secretName: otel-{{ $role }}-tls
+  commonName: otel-{{ $role }}
+  dnsNames:
+    - otel-{{ $role }}
+    - otel-{{ $role }}.{{ $.Release.Namespace }}.svc
+    - otel-{{ $role }}.{{ $.Release.Namespace }}.svc.cluster.local
+  duration: 24h
+  renewBefore: 8h
+  privateKey: { algorithm: ECDSA, size: 256, rotationPolicy: Always }
+  # The agent is a client of the gateway too.
+  usages: ["server auth", "client auth"]
+  issuerRef: { group: cert-manager.io, kind: ClusterIssuer, name: {{ $.Values.issuer }} }
+{{- end }}
+---
+# On every node: the services send to the agent on their own node (internalTrafficPolicy Local), so a span crosses no
+# node until the agent batches it.
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: otel-agent
+  labels: { app.kubernetes.io/name: otel-agent, app.kubernetes.io/part-of: freightflow }
+spec:
+  selector:
+    matchLabels: { app.kubernetes.io/name: otel-agent }
+  updateStrategy:
+    rollingUpdate: { maxUnavailable: 1 }
+  template:
+    metadata:
+      labels: { app.kubernetes.io/name: otel-agent, app.kubernetes.io/part-of: freightflow }
+    spec:
+      {{- include "freightflow-telemetry.pod" (dict "role" "agent" "root" .) | nindent 6 }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: otel-agent
+spec:
+  selector: { app.kubernetes.io/name: otel-agent }
+  internalTrafficPolicy: Local
+  ports:
+    - { name: otlp-http, port: 4318, targetPort: 4318 }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: otel-gateway
+  labels: { app.kubernetes.io/name: otel-gateway, app.kubernetes.io/part-of: freightflow }
+spec:
+  replicas: {{ .Values.gateway.replicas }}
+  selector:
+    matchLabels: { app.kubernetes.io/name: otel-gateway }
+  strategy:
+    rollingUpdate: { maxUnavailable: 0, maxSurge: 1 }
+  template:
+    metadata:
+      labels: { app.kubernetes.io/name: otel-gateway, app.kubernetes.io/part-of: freightflow }
+    spec:
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: topology.kubernetes.io/zone
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels: { app.kubernetes.io/name: otel-gateway }
+      {{- include "freightflow-telemetry.pod" (dict "role" "gateway" "root" .) | nindent 6 }}
+---
+# Every replica's address, for the agents' load-balancing exporter.
+apiVersion: v1
+kind: Service
+metadata:
+  name: otel-gateway-replicas
+spec:
+  selector: { app.kubernetes.io/name: otel-gateway }
+  clusterIP: None
+  ports:
+    - { name: otlp-grpc, port: 4317, targetPort: 4317 }
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: otel-gateway
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels: { app.kubernetes.io/name: otel-gateway }
+---
+# The services reach their node's agent; the agents reach the gateways; Prometheus (observability) scrapes both.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: otel-agent
+spec:
+  podSelector:
+    matchLabels: { app.kubernetes.io/name: otel-agent }
+  policyTypes: ["Ingress", "Egress"]
+  ingress:
+    - from:
+        - podSelector:
+            matchExpressions:
+              - { key: app.kubernetes.io/name, operator: In, values: [api-gateway, banking-service, logistics-service, notification-service] }
+      ports: [{ port: 4318, protocol: TCP }]
+    - from:
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: {{ .Values.backends.namespace }} } }
+      ports: [{ port: 8888, protocol: TCP }]
+  egress:
+    - to: [{ podSelector: { matchLabels: { app.kubernetes.io/name: otel-gateway } } }]
+      ports: [{ port: 4317, protocol: TCP }]
+    - to:
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: kube-system } }
+          podSelector: { matchLabels: { k8s-app: kube-dns } }
+      ports: [{ port: 53, protocol: UDP }, { port: 53, protocol: TCP }]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: otel-gateway
+spec:
+  podSelector:
+    matchLabels: { app.kubernetes.io/name: otel-gateway }
+  policyTypes: ["Ingress", "Egress"]
+  ingress:
+    - from: [{ podSelector: { matchLabels: { app.kubernetes.io/name: otel-agent } } }]
+      ports: [{ port: 4317, protocol: TCP }]
+    - from:
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: {{ .Values.backends.namespace }} } }
+      ports: [{ port: 8888, protocol: TCP }]
+  egress:
+    - to:
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: {{ .Values.backends.namespace }} } }
+      ports: [{ port: 4317, protocol: TCP }, { port: 3100, protocol: TCP }, { port: 9090, protocol: TCP }]
+    - to:
+        - podSelector: { matchLabels: { strimzi.io/cluster: freightflow, strimzi.io/kind: Kafka } }
+      ports: [{ port: 9093, protocol: TCP }]
+    {{- with .Values.databaseEgressTo }}
+    - to: {{ toJson . }}
+      ports: [{ port: 5432, protocol: TCP }]
+    {{- end }}
+    - to:
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: kube-system } }
+          podSelector: { matchLabels: { k8s-app: kube-dns } }
+      ports: [{ port: 53, protocol: UDP }, { port: 53, protocol: TCP }]
+---
+# The services may send their traces and logs to their node's agent (the namespace denies everything else, ADR 0060).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: services-to-otel-agent
+spec:
+  podSelector:
+    matchExpressions:
+      - { key: app.kubernetes.io/name, operator: In, values: [api-gateway, banking-service, logistics-service, notification-service] }
+  policyTypes: ["Egress"]
+  egress:
+    - to: [{ podSelector: { matchLabels: { app.kubernetes.io/name: otel-agent } } }]
+      ports: [{ port: 4318, protocol: TCP }]

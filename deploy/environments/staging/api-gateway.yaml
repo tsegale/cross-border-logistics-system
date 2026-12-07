@@ -9,6 +9,9 @@ targetGroupBinding:
 autoscaling:
   enabled: true
 env:
+  # Traces and logs over OTLP to the agent on the pod's own node (deploy/charts/freightflow-telemetry, ADR 0065).
+  SPRING_PROFILES_ACTIVE: otlp
+  OTLP_ENDPOINT: https://otel-agent:4318
   KEYCLOAK_SERVICE_URI: https://keycloak-service:8443
   KEYCLOAK_ISSUER_URI: https://api.staging.freightflow.mrparata.codes/realms/freightflow
   KEYCLOAK_JWK_SET_URI: https://keycloak-service:8443/realms/freightflow/protocol/openid-connect/certs

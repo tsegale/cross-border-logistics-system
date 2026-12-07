@@ -1,0 +1,24 @@
+# The laptop's collector image (docker-compose.yml), by digest: a multi-arch index.
+image: otel/opentelemetry-collector-contrib:0.166.0@sha256:3e18fe04181de50bdd72e23ad4a4d6214b54351e63d496f1c58127cc4541ad7f
+issuer: freightflow-internal
+# Where the backends are (the observability namespace, ADR 0065).
+backends:
+  namespace: observability
+  tempo: tempo:4317
+  loki: http://loki:3100/otlp
+  prometheus: http://prometheus-operated:9090/api/v1/write
+gateway:
+  replicas: 2
+  memory: 512Mi
+  cpu: 200m
+  # Every error, slow and money-moving trace, and this share of the rest (ADR 0031): 100 on kind, 10 on AWS.
+  samplingPercentage: 100
+agent:
+  memory: 192Mi
+  cpu: 50m
+# The databases the gateway reads statistics from, as the monitoring role (pg_monitor, ADR 0041): host, and the CA
+# that verifies it (the internal CA's on kind, rds-ca on AWS).
+databases: {}
+databaseCa: { configMap: "", secret: "", key: ca.crt }
+kafka:
+  bootstrap: freightflow-kafka-bootstrap:9093

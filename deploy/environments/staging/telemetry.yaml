@@ -1,0 +1,13 @@
+# The collectors on staging (ADR 0065): RDS's statistics as the monitoring role, verified against RDS's roots, and 10 %
+# of ordinary traces kept (every error, slow and money-moving one is kept regardless, ADR 0031).
+gateway:
+  samplingPercentage: 10
+databases:
+  banking: "{{ .Values.aws.postgres.banking.host }}"
+  logistics: "{{ .Values.aws.postgres.logistics.host }}"
+  notification: "{{ .Values.aws.postgres.notification.host }}"
+databaseCa: { configMap: rds-ca, secret: "", key: ca.pem }
+databaseEgressTo:
+  - { ipBlock: { cidr: 10.40.0.0/20 } }
+  - { ipBlock: { cidr: 10.40.16.0/20 } }
+  - { ipBlock: { cidr: 10.40.32.0/20 } }
