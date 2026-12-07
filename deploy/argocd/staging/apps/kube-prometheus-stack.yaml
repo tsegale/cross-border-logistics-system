@@ -1,0 +1,104 @@
+# kube-prometheus-stack 94.4.2 (Prometheus Operator v0.95.2): Prometheus, Alertmanager, Grafana and kube-state-metrics
+# in the observability namespace (ADR 0065). The rules, dashboards and ServiceMonitors are FreightFlow's
+# (deploy/charts/freightflow-observability), selected from every namespace; Alertmanager's configuration is a Secret
+# External Secrets writes. node-exporter is off: it needs the host, which the restricted profile forbids, and no rule
+# reads node metrics (containers' come from the kubelet's cAdvisor).
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: kube-prometheus-stack
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "-18"
+  finalizers: [resources-finalizer.argocd.argoproj.io]
+spec:
+  project: freightflow
+  destination: { server: https://kubernetes.default.svc, namespace: observability }
+  source:
+    repoURL: https://prometheus-community.github.io/helm-charts
+    chart: kube-prometheus-stack
+    targetRevision: 94.4.2
+    helm:
+      valuesObject:
+        crds: { enabled: true }
+        defaultRules: { create: false }
+        kubeEtcd: { enabled: false }
+        kubeControllerManager: { enabled: false }
+        kubeScheduler: { enabled: false }
+        kubeProxy: { enabled: false }
+        nodeExporter: { enabled: false }
+        prometheus:
+          prometheusSpec:
+            replicas: 1
+            retention: 15d
+            externalLabels: { environment: staging }
+            # The collector's infrastructure metrics and Tempo's span metrics arrive by remote write; exemplars keep a
+            # latency bucket's trace id (ADR 0031), as on the laptop.
+            enableRemoteWriteReceiver: true
+            enableFeatures: [exemplar-storage]
+            # Every PrometheusRule, ServiceMonitor and PodMonitor, in every namespace.
+            ruleSelectorNilUsesHelmValues: false
+            serviceMonitorSelectorNilUsesHelmValues: false
+            podMonitorSelectorNilUsesHelmValues: false
+            ruleNamespaceSelector: {}
+            serviceMonitorNamespaceSelector: {}
+            podMonitorNamespaceSelector: {}
+            resources:
+              requests: { cpu: 300m, memory: 2Gi }
+              limits: { memory: 2Gi }
+            storageSpec:
+              volumeClaimTemplate:
+                spec:
+                  storageClassName: gp3-encrypted
+                  accessModes: [ReadWriteOnce]
+                  resources: { requests: { storage: 30Gi } }
+        alertmanager:
+          alertmanagerSpec:
+            replicas: 1
+            configSecret: alertmanager-freightflow
+            resources:
+              requests: { cpu: 20m, memory: 64Mi }
+              limits: { memory: 64Mi }
+        grafana:
+          defaultDashboardsEnabled: false
+          sidecar:
+            dashboards: { enabled: true, label: grafana_dashboard, searchNamespace: observability }
+            datasources: { enabled: true, uid: prometheus }
+          # The laptop's Loki and Tempo data sources, linked as there (infra/observability/grafana/provisioning).
+          additionalDataSources:
+            - name: Tempo
+              uid: tempo
+              type: tempo
+              access: proxy
+              url: http://tempo.observability.svc:3200
+              jsonData:
+                tracesToLogsV2:
+                  datasourceUid: loki
+                  spanStartTimeShift: -5m
+                  spanEndTimeShift: 5m
+                  filterByTraceID: true
+                  customQuery: true
+                  query: '{service_name="$${__span.tags["service.name"]}"} | trace_id="$${__trace.traceId}"'
+                tracesToMetrics: { datasourceUid: prometheus }
+                serviceMap: { datasourceUid: prometheus }
+                nodeGraph: { enabled: true }
+            - name: Loki
+              uid: loki
+              type: loki
+              access: proxy
+              url: http://loki.observability.svc:3100
+              jsonData:
+                maxLines: 1000
+                derivedFields:
+                  - { name: trace_id, matcherType: label, matcherRegex: trace_id, datasourceUid: tempo, url: "$${__value.raw}", urlDisplayLabel: Trace }
+          resources:
+            requests: { cpu: 50m, memory: 256Mi }
+            limits: { memory: 256Mi }
+  syncPolicy:
+    automated: { prune: true, selfHeal: true }
+    syncOptions: [CreateNamespace=true, ServerSideApply=true]
+    managedNamespaceMetadata:
+      labels:
+        pod-security.kubernetes.io/enforce: restricted
+        pod-security.kubernetes.io/warn: restricted
+    retry: { limit: 5, backoff: { duration: 10s, factor: 2, maxDuration: 3m } }

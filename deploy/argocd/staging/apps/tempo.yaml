@@ -1,0 +1,44 @@
+# Tempo 3.1.1 (chart 3.2.1, grafana-community): the sampled traces, on an encrypted gp3 volume, 14 days, with span
+# metrics and the service graph written to Prometheus (ADR 0065). Measured on the full compose stack, unsampled: about
+# 6.3 GB a month; staging samples 10 % of ordinary traces.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: tempo
+  namespace: argocd
+  annotations:
+    argocd.argoproj.io/sync-wave: "-17"
+  finalizers: [resources-finalizer.argocd.argoproj.io]
+spec:
+  project: freightflow
+  destination: { server: https://kubernetes.default.svc, namespace: observability }
+  source:
+    repoURL: https://grafana-community.github.io/helm-charts
+    chart: tempo
+    targetRevision: 3.2.1
+    helm:
+      valuesObject:
+        tempo:
+          reportingEnabled: false
+          retention: 336h
+          metricsGenerator:
+            enabled: true
+            remoteWriteUrl: http://prometheus-operated.observability.svc:9090/api/v1/write
+          receivers:
+            otlp:
+              protocols:
+                grpc: { endpoint: "0.0.0.0:4317" }
+          resources:
+            requests: { cpu: 100m, memory: 768Mi }
+            limits: { memory: 768Mi }
+          # The restricted profile (the chart leaves the container's context empty).
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: ["ALL"] }
+            seccompProfile: { type: RuntimeDefault }
+        persistence: { enabled: true, storageClassName: gp3-encrypted, size: 20Gi }
+  syncPolicy:
+    automated: { prune: true, selfHeal: true }
+    syncOptions: [ServerSideApply=true]
+    retry: { limit: 5, backoff: { duration: 10s, factor: 2, maxDuration: 3m } }
