@@ -1,0 +1,15 @@
+# Where Prometheus, Alertmanager and Grafana run (kube-prometheus-stack, deploy/argocd/<env>/apps).
+namespace: observability
+# The application's namespace: its ServiceMonitors and the client certificate Prometheus presents live there.
+appNamespace: freightflow
+issuer: freightflow-internal
+environment: staging
+
+alerting:
+  enabled: true
+  # The environment's Secrets Manager prefix (aws.yaml): <prefix>/smtp (SES, as notification-service) and
+  # <prefix>/alerting, {"to": "..."}, filled by hand with the on-call address (docs/deployment.md).
+  smarthost: email-smtp.eu-central-1.amazonaws.com:587
+  from: alerts@staging.freightflow.mrparata.codes
+
+aws: {}

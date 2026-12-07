@@ -256,6 +256,12 @@ jobs:
           docker run --rm -v "$PWD/infra/observability/prometheus.yml:/etc/prometheus/prometheus.yml:ro" \
             -v "$PWD/infra/observability/rules:/etc/prometheus/rules:ro" -v "$RUNNER_TEMP/prom-tls:/tls:ro" \
             --entrypoint promtool "$PROMETHEUS_IMAGE" check config /etc/prometheus/prometheus.yml
+      # ADR 0065: the cluster runs the same rules and dashboards (copies in its chart), plus adapters to its own series.
+      - name: The cluster's copies match, and its adapters fire the same alerts
+        run: |
+          python3 scripts/observability_assets.py --check
+          docker run --rm -v "$PWD/deploy/charts/freightflow-observability:/c:ro" -w /c/kubernetes --entrypoint promtool \
+            "$PROMETHEUS_IMAGE" test rules adapters.test.yml
       - name: amtool checks Alertmanager's config
         run: |
           mkdir -p "$RUNNER_TEMP/secrets" "$RUNNER_TEMP/am-tls" && echo ci-only > "$RUNNER_TEMP/secrets/smtp_password"

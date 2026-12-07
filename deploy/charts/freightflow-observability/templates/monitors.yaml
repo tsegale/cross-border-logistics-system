@@ -1,0 +1,137 @@
+{{- /* What Prometheus scrapes in the application's namespace, as on the laptop (infra/observability/prometheus.yml):
+       the services' actuators over mutual TLS as the "prometheus" identity, which every service allows
+       (freightflow.tls.allowed-callers), each verified by its own name; the gateway's management port and Keycloak's
+       over TLS; the collectors. The job labels are the laptop's ("services", "gateway", "keycloak",
+       "observability"), and the service label the Service's name, so the rules and dashboards are the same. */ -}}
+{{- $ns := .Values.appNamespace }}
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: prometheus-client
+  namespace: {{ $ns }}
+spec:
+  secretName: prometheus-client-tls
+  commonName: prometheus
+  dnsNames: [prometheus]
+  duration: 24h
+  renewBefore: 8h
+  privateKey: { algorithm: ECDSA, size: 256, rotationPolicy: Always }
+  usages: ["client auth"]
+  issuerRef: { group: cert-manager.io, kind: ClusterIssuer, name: {{ .Values.issuer }} }
+{{- range $service := list "banking-service" "logistics-service" "notification-service" }}
+---
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: {{ $service }}
+  namespace: {{ $ns }}
+spec:
+  # OpenMetrics carries the exemplars (trace ids on latency buckets, ADR 0031).
+  scrapeProtocols: [OpenMetricsText1.0.0, OpenMetricsText0.0.1, PrometheusText0.0.4]
+  selector:
+    matchLabels: { app.kubernetes.io/name: {{ $service }} }
+  endpoints:
+    - port: https
+      path: /actuator/prometheus
+      scheme: https
+      interval: 15s
+      tlsConfig:
+        serverName: {{ $service }}
+        ca: { secret: { name: prometheus-client-tls, key: ca.crt } }
+        cert: { secret: { name: prometheus-client-tls, key: tls.crt } }
+        keySecret: { name: prometheus-client-tls, key: tls.key }
+      relabelings:
+        - { action: replace, targetLabel: job, replacement: services }
+{{- end }}
+---
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: api-gateway
+  namespace: {{ $ns }}
+spec:
+  scrapeProtocols: [OpenMetricsText1.0.0, OpenMetricsText0.0.1, PrometheusText0.0.4]
+  selector:
+    matchLabels: { app.kubernetes.io/name: api-gateway }
+  endpoints:
+    - port: management
+      path: /actuator/prometheus
+      scheme: https
+      interval: 15s
+      tlsConfig:
+        serverName: api-gateway
+        ca: { secret: { name: prometheus-client-tls, key: ca.crt } }
+      relabelings:
+        - { action: replace, targetLabel: job, replacement: gateway }
+---
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: keycloak
+  namespace: {{ $ns }}
+spec:
+  selector:
+    matchLabels: { app: keycloak }
+  endpoints:
+    - port: management
+      path: /metrics
+      scheme: https
+      interval: 15s
+      tlsConfig:
+        serverName: keycloak-service
+        ca: { secret: { name: prometheus-client-tls, key: ca.crt } }
+      relabelings:
+        - { action: replace, targetLabel: job, replacement: keycloak }
+        - { action: replace, targetLabel: service, replacement: keycloak }
+---
+apiVersion: monitoring.coreos.com/v1
+kind: PodMonitor
+metadata:
+  name: otel-collectors
+  namespace: {{ $ns }}
+spec:
+  selector:
+    matchExpressions:
+      - { key: app.kubernetes.io/name, operator: In, values: [otel-agent, otel-gateway] }
+  podMetricsEndpoints:
+    - port: metrics
+      interval: 30s
+      relabelings:
+        - { action: replace, targetLabel: job, replacement: observability }
+        - { action: replace, sourceLabels: [__meta_kubernetes_pod_label_app_kubernetes_io_name], targetLabel: service }
+---
+# Prometheus (the observability namespace) may scrape the services', the gateway's and Keycloak's metrics ports.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: prometheus-scrapes
+  namespace: {{ $ns }}
+spec:
+  podSelector:
+    matchExpressions:
+      - { key: app.kubernetes.io/name, operator: In, values: [api-gateway, banking-service, logistics-service, notification-service] }
+  policyTypes: ["Ingress"]
+  ingress:
+    - from:
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: {{ .Values.namespace }} } }
+          podSelector: { matchLabels: { app.kubernetes.io/name: prometheus } }
+      ports:
+        - { port: 8081, protocol: TCP }
+        - { port: 8082, protocol: TCP }
+        - { port: 8083, protocol: TCP }
+        - { port: 8085, protocol: TCP }
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: prometheus-scrapes-keycloak
+  namespace: {{ $ns }}
+spec:
+  podSelector:
+    matchLabels: { app: keycloak }
+  policyTypes: ["Ingress"]
+  ingress:
+    - from:
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: {{ .Values.namespace }} } }
+          podSelector: { matchLabels: { app.kubernetes.io/name: prometheus } }
+      ports: [{ port: 9000, protocol: TCP }]

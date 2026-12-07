@@ -1,0 +1,56 @@
+{{- /* Alertmanager's configuration (ADR 0033, ADR 0065), the laptop's routes and inhibition, sent as email through
+       Amazon SES: the SMTP login is the one notification-service uses, the recipient the owner's on-call address. Both
+       come from Secrets Manager through External Secrets and never sit in git; kube-prometheus-stack mounts this
+       Secret as Alertmanager's whole configuration (alertmanagerSpec.configSecret). */ -}}
+{{- if .Values.alerting.enabled }}
+{{- $prefix := required "aws.secretsPrefix" .Values.aws.secretsPrefix }}
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: alertmanager-freightflow
+  namespace: {{ .Values.namespace }}
+spec:
+  refreshInterval: 1h
+  secretStoreRef: { kind: ClusterSecretStore, name: aws-secrets-manager }
+  target:
+    name: alertmanager-freightflow
+    creationPolicy: Owner
+    template:
+      engineVersion: v2
+      data:
+        alertmanager.yaml: |
+          global:
+            smtp_smarthost: {{ .Values.alerting.smarthost }}
+            smtp_from: {{ .Values.alerting.from }}
+            smtp_auth_username: {{ "{{ .smtp_username }}" }}
+            smtp_auth_password: {{ "{{ .smtp_password }}" }}
+            smtp_require_tls: true
+          route:
+            receiver: on-call
+            group_by: [alertname, service]
+            group_wait: 30s
+            group_interval: 5m
+            repeat_interval: 4h
+            routes:
+              - matchers: ['severity="page"']
+                receiver: on-call
+                repeat_interval: 1h
+              - matchers: ['severity="ticket"']
+                receiver: on-call
+                repeat_interval: 12h
+          inhibit_rules:
+            - source_matchers: ['alertname="ServiceDown"']
+              target_matchers: ['severity=~"page|ticket"', 'alertname!="ServiceDown"']
+              equal: [service]
+          receivers:
+            - name: on-call
+              email_configs:
+                - to: {{ "{{ .to }}" }}
+                  send_resolved: true
+                  tls_config:
+                    min_version: TLS12
+  data:
+    - { secretKey: smtp_username, remoteRef: { key: {{ $prefix }}/smtp, property: username } }
+    - { secretKey: smtp_password, remoteRef: { key: {{ $prefix }}/smtp, property: password } }
+    - { secretKey: to, remoteRef: { key: {{ $prefix }}/alerting, property: to } }
+{{- end }}

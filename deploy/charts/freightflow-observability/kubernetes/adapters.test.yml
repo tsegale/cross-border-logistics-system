@@ -1,0 +1,58 @@
+# promtool test rules adapters.test.yml (CI, ADR 0065): the laptop's alerts, unchanged, fire from the cluster's own
+# series through the adapters: cAdvisor's and kube-state-metrics' memory, cert-manager's expiry.
+rule_files:
+  - adapters.yml
+  - ../files/rules/symptoms.yml
+
+evaluation_interval: 1m
+
+tests:
+  - name: a container near its limit in resident memory, from cAdvisor and kube-state-metrics
+    interval: 1m
+    input_series:
+      # Keycloak at 600 of 640 MiB resident: 93.75 %.
+      - series: container_memory_rss{namespace="freightflow", pod="keycloak-0", container="keycloak"}
+        values: 629145600x15
+      - series: kube_pod_container_resource_limits{namespace="freightflow", pod="keycloak-0", container="keycloak", resource="memory", unit="byte"}
+        values: 671088640x15
+      # The pod's sandbox and another namespace are not ours to alert on.
+      - series: container_memory_rss{namespace="freightflow", pod="keycloak-0", container="POD"}
+        values: 671088640x15
+      - series: container_memory_rss{namespace="kube-system", pod="coredns-0", container="coredns"}
+        values: 671088640x15
+      - series: kube_pod_container_resource_limits{namespace="kube-system", pod="coredns-0", container="coredns", resource="memory", unit="byte"}
+        values: 671088640x15
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: ContainerMemoryNearLimit
+        exp_alerts: []
+      - eval_time: 11m
+        alertname: ContainerMemoryNearLimit
+        exp_alerts:
+          - exp_labels: {severity: ticket, container_name: keycloak}
+            exp_annotations:
+              summary: "keycloak holds 93.75% of its memory limit in anonymous memory"
+              description: "Memory no page cache can give back; the limits are sized from measured peaks (ADR 0029). Next is an OOM kill."
+              runbook_url: https://github.com/tsegale/cross-border-logistics-system/blob/main/docs/runbooks/container-memory.md
+
+  - name: a certificate cert-manager has not renewed, and one it has
+    interval: 1m
+    input_series:
+      # Expires 3 h after the start: under the 6 h threshold from the first minute.
+      - series: certmanager_certificate_expiration_timestamp_seconds{namespace="freightflow", name="banking-service"}
+        values: 10800x15
+      # Expires in a day: renewed, quiet.
+      - series: certmanager_certificate_expiration_timestamp_seconds{namespace="freightflow", name="logistics-service"}
+        values: 86400x15
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: CertificateNotRenewed
+        exp_alerts: []
+      - eval_time: 11m
+        alertname: CertificateNotRenewed
+        exp_alerts:
+          - exp_labels: {severity: page, tlscheck_x509_cn: banking-service}
+            exp_annotations:
+              summary: "The certificate of banking-service expires in 2h 50m 0s"
+              description: "The certificate agent has not renewed it for two hours; at expiry its TLS connections fail."
+              runbook_url: https://github.com/tsegale/cross-border-logistics-system/blob/main/docs/runbooks/certificate-not-renewed.md

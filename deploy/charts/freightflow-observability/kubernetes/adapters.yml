@@ -1,0 +1,27 @@
+# What the laptop's collector reads from Docker and the certificate files, from the cluster's own sources instead
+# (ADR 0065), under the names infra/observability/rules/symptoms.yml uses: its alerts stay one file for both.
+#
+#   container_memory_anon_bytes          cAdvisor's resident memory (rss: anonymous memory and swap cache, no page
+#                                        cache), as the laptop's cgroup anon (ADR 0029)
+#   container_memory_usage_limit_bytes   the container's memory limit, from kube-state-metrics
+#   tlscheck_time_left_seconds           seconds until each cert-manager certificate expires
+#
+# Tested with promtool (adapters.test.yml): ContainerMemoryNearLimit and CertificateNotRenewed fire from these.
+groups:
+  - name: kubernetes-adapters
+    rules:
+      - record: container_memory_anon_bytes
+        expr: >-
+          label_replace(
+            max by (namespace, pod, container) (container_memory_rss{namespace="freightflow", container!="", container!="POD"}),
+            "container_name", "$1", "container", "(.*)")
+      - record: container_memory_usage_limit_bytes
+        expr: >-
+          label_replace(
+            max by (namespace, pod, container) (kube_pod_container_resource_limits{namespace="freightflow", resource="memory"}),
+            "container_name", "$1", "container", "(.*)")
+      - record: tlscheck_time_left_seconds
+        expr: >-
+          label_replace(
+            certmanager_certificate_expiration_timestamp_seconds{namespace="freightflow"} - time(),
+            "tlscheck_x509_cn", "$1", "name", "(.*)")

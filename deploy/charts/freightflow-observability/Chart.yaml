@@ -1,0 +1,8 @@
+apiVersion: v2
+name: freightflow-observability
+description: >-
+  FreightFlow's side of the cluster's monitoring (ADR 0065): the laptop's alert rules and dashboards as PrometheusRules
+  and Grafana dashboards (copied by scripts/observability_assets.py, with the Kubernetes adapters), the services'
+  ServiceMonitors over mutual TLS as the prometheus identity, and Alertmanager's configuration from Secrets Manager.
+type: application
+version: 0.1.0
