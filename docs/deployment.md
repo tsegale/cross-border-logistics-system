@@ -67,12 +67,14 @@ tofu plan -out=staging.tfplan && tofu apply staging.tfplan
 The first apply stops at the certificate's validation until the zone is delegated: add the four `name_servers`
 outputs as NS records for `staging.freightflow` at name.com, then apply again.
 
-## 3. The two secrets an outside party issues
+## 3. The three secrets only you can fill
 
 OpenTofu creates them empty (`tofu output secrets_to_fill`); everything else is generated (ADR 0060).
 
-- `freightflow/staging/smtp`: `{"username": "...", "password": "..."}`, Amazon SES SMTP credentials for a verified
-  identity in eu-central-1 (SES console, SMTP settings). In the SES sandbox mail goes only to verified addresses.
+- `freightflow/staging/smtp`: `{"username": "...", "password": "..."}`, Amazon SES SMTP credentials (SES console,
+  SMTP settings). The zone is already an SES identity, its DKIM records in Route 53 (ADR 0065); in the SES sandbox mail
+  goes only to verified addresses, so verify your on-call address there, or request production access.
+- `freightflow/staging/alerting`: `{"to": "..."}`, where Alertmanager mails alerts (ADR 0065).
 - `freightflow/staging/dcsa/carrier-kalahari-freight`: `{"secret": "..."}`, the Notification-Signature key agreed
   with the carrier (ADR 0037).
 
@@ -81,6 +83,9 @@ Put each from a file only you can read, then delete the file:
 ```sh
 aws secretsmanager put-secret-value --secret-id freightflow/staging/smtp --secret-string file://smtp.json
 ```
+
+The CloudWatch alarms' topic mails the budget addresses a subscription confirmation after the apply: click its link,
+or the alarms (ADR 0065, docs/runbooks/cloud-alarms.md) reach nobody.
 
 ## 4. The environment's addresses into git
 
