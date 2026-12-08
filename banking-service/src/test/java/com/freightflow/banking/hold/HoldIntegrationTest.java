@@ -402,9 +402,11 @@ class HoldIntegrationTest extends IntegrationTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("""
                                 {"payerOrganizationId":"0193a0e0-0000-7000-8000-00000000a001","payerAccount":"%s","amount":5.00,"currency":"EUR","reference":"EXP","expiresAt":"%s"}
-                                """.formatted(payer.accountNumber(), Instant.now().plusMillis(1500))))
+                                """.formatted(payer.accountNumber(), Instant.now().plus(Duration.ofDays(1)))))
                 .andExpect(status().isCreated()).andReturn()).get("id").asString();
-        Thread.sleep(1_700);
+        // Past its expiry but not yet swept: the scheduled sweeper (every 60 s) would otherwise expire it first during a
+        // wait, and the answer would rightly be hold-not-active instead (seen in CI at 00:02 on 2026-12-08).
+        jdbcTemplate.update("UPDATE holds SET created_at = now() - interval '1 minute', expires_at = now() - interval '1 second' WHERE id = ?::uuid", expiring);
         mockMvc.perform(extend(expiring, Instant.now().plus(Duration.ofDays(10)), key()))
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.type").value("https://freightflow.dev/problems/hold-expired"));
