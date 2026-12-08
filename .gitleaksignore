@@ -11,3 +11,6 @@ c2bec53ac833d2558b350ca212ebc946e600d5cf:docker-compose.yml:generic-api-key:72
 # wording, which quoted the attribute and matched the same rule.
 74a837bc69fdcb3fd0d6376478b7b79c5ea3aa3f:infra/aws/modules/edge/main.tf:generic-api-key:14
 7e08b9625466a33755cd81870e0744dae2bd7d29:.gitleaksignore:generic-api-key:9
+
+# The same certificate attribute, moved with the certificate into the standing root (ADR 0066).
+9b30d89db44258657d1f651c6f4066a480b91073:infra/aws/standing/main.tf:generic-api-key:78
