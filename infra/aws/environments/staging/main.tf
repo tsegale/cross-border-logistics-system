@@ -15,6 +15,8 @@ module "kms" {
   source = "../../modules/kms"
   name   = local.environment
   region = var.region
+  # The backup account's id, from its vault's ARN: it copies recovery points this key encrypts (ADR 0056).
+  shared_with_account_ids = var.backup_account_vault_arn == null ? [] : [split(":", var.backup_account_vault_arn)[4]]
 }
 
 module "kms_backup_region" {
@@ -95,7 +97,8 @@ module "backup" {
   rds_instance_arns         = values(module.rds.arns)
   continuous_retention_days = 7
   snapshot_retention_days   = 14
-  # A teardown leaves locked recovery points behind until they reach min_retention_days (docs/deployment.md).
+  # A locked recovery point outlives a teardown until its own lifecycle ends (7 days continuous, 14 the snapshots),
+  # and its vault with it (docs/deployment.md, step 8). Jobs retaining less than min_retention_days fail.
   min_retention_days       = 7
   max_retention_days       = 35
   backup_account_vault_arn = var.backup_account_vault_arn

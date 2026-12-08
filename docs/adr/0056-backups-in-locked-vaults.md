@@ -32,20 +32,25 @@ Three layers, each answering a different loss:
 | The same copies, optional | a vault in a separate backup account | the account closed | compliance mode, in that account |
 
 - **Compliance mode, 3 days' grace.** The lock is applied by OpenTofu; it can be undone for three days (in case it
-  was misconfigured) and is permanent after. Minimum retention 7 days: nobody can delete a recovery point younger
-  than that. Maximum 35 days (staging) so a recovery point cannot be kept, and billed, forever.
+  was misconfigured) and is permanent after. Nobody, the root user included, can delete a recovery point in a locked
+  vault before its lifecycle ends (7 days for the continuous backups, 14 for the snapshot copies in staging), nor
+  shorten that lifecycle. Minimum retention 7 days and maximum 35 (staging): a job retaining less or more fails, so a
+  recovery point can be neither short-lived nor kept, and billed, forever.
 - **Why not a logically air-gapped vault**: it would be the better second layer (its storage is in an AWS-owned
   account), but it does not take cross-region copies of RDS, and the region is the other half of the threat.
 - **The account's own closure** is the one thing these vaults do not survive: 90 days after closure AWS deletes
   them, lock or not. Only a copy in a second account survives that, so the plan copies there too when the account
-  exists (`backup_account_vault_arn`). Creating that account in an AWS Organization, with its own locked vault and a
-  vault access policy for this account's copies, is a manual step in docs/deployment.md, because it is the owner's
-  account to create.
+  exists (`backup_account_vault_arn`). AWS Backup copies into another account only with cross-account backup turned
+  on by the organization's management account, a vault access policy there allowing `backup:CopyIntoBackupVault`, and
+  the source's customer managed key shared with that account; the last is code (the key's
+  `BackupAccountCopiesRecoveryPoints` statement, present only when the vault's ARN is set), the first two are manual
+  steps in docs/deployment.md, because it is the owner's account to create.
 
 ## Consequences
-- **A teardown leaves locked recovery points behind** until they reach their 7-day minimum and expire: staging's
-  "destroy" cannot remove them, and they cost a few cents a day (docs/benchmarks/cloud-cost.md). The vaults
-  themselves can be deleted once empty.
+- **A teardown leaves locked recovery points behind** until their lifecycles end (14 days at most in staging):
+  staging's "destroy" cannot remove them, nor their vaults, which AWS deletes only empty, nor the keys the vaults
+  depend on. A second `tofu destroy` after that removes the rest (docs/deployment.md, step 8). Their storage is billed
+  meanwhile (docs/benchmarks/cloud-cost.md).
 - The RDS restore drill (section 1) restores from the vault as well as from RDS's own backups, so both paths are
   measured, and ends with the invariant auditor.
 - KMS keys in both regions must outlive the recovery points they encrypt: their deletion window is 30 days and
