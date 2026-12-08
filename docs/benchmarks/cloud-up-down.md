@@ -1,6 +1,7 @@
 # Staging up and down: how long each direction takes
 
-**Status: method only; no session has run yet.** Each session adds a row from its two workflow runs.
+**Status: method only; no session has run yet** (both are planned for one week, docs/chaos/cloud-sessions.md). Each
+session adds a row from its two workflow runs.
 
 Staging is built and torn down in every session (ADR 0066), so both directions are part of what a session costs: an
 hour of full staging is about 1.68 USD (docs/benchmarks/cloud-cost.md), whether the cluster is running experiments or
@@ -28,9 +29,9 @@ still waiting for RDS.
 
 ## Down
 
-| Session | Run | Init | Argo CD stops | Services, gateway deregistered | Platform and observability | Karpenter's nodes | tofu destroy | What OpenTofu never knew | Leftover check | Total |
-| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| | | | | | | | | | | |
+| Session | Run | Init | Argo CD stops | Services, gateway deregistered | Platform and observability | Karpenter's nodes | What the experiments made | tofu destroy | What OpenTofu never knew | Leftover check | Total |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| | | | | | | | | | | | |
 
 ## What remained after each teardown
 
