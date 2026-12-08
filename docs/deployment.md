@@ -1,17 +1,38 @@
 # Deploying FreightFlow to AWS
 
-Staging in eu-central-1 (Frankfurt), three zones. What is built and why: ADRs 0050 to 0060. Production is laid out
-beside staging and not applied.
+Staging in eu-central-1 (Frankfurt), three zones, from an empty AWS account to a running system and back to
+nothing. What is built and why: ADRs 0050 to 0065; what it costs: docs/benchmarks/cloud-cost.md. Production is laid
+out beside staging and not applied.
 
-Nothing here is applied by CI until section 3's workflows exist; until then every step is run by a person with
-their own short-lived credentials (AWS IAM Identity Center). No credential, password or key is ever typed into a
-file in this repository, a shell history or a chat.
+Steps 1 and 2 are run once by a person with their own short-lived credentials (IAM Identity Center); after that CI
+plans every pull request and applies main with the owner's approval (`.github/workflows/infra.yml`, ADR 0064). No
+credential, password or key is ever typed into a file in this repository, a shell history or a chat.
+
+## Before anything: the account, by hand
+
+Only the owner can do these; none of them costs anything.
+
+1. **The account.** Create it with an address only you read. Give the root user a strong password and MFA (a passkey
+   or a hardware key), create no access keys for it, and keep it for the few tasks only root may do.
+2. **AWS Organizations**: turn it on from this account, which becomes the management account. IAM Identity Center's
+   organization instance needs it, and so does the optional backup account (step 7).
+3. **IAM Identity Center** in eu-central-1: a user for yourself with MFA required, a permission set with
+   `AdministratorAccess` and a session of at most 4 hours, assigned to this account. Then on your machine
+   `aws configure sso` and `aws sso login`; every command below runs with that profile.
+4. **Billing access** (Account, "IAM user and role access to Billing information": on), so your Identity Center role
+   can read Cost Explorer and the budget. Open Cost Explorer once; it is off until then.
+5. **The domain.** `staging.freightflow.mrparata.codes` is delegated from name.com (ADR 0057); you need access to
+   `mrparata.codes`'s DNS there for step 2.
+6. **The budget's addresses** (`budget_emails`): the addresses that receive the budget's and the alarms' mails. They
+   go in the gitignored `terraform.tfvars` and in a GitHub secret, never in git.
 
 ## 0. Before anything is billed
 
 Every apply of a billable root is preceded by its cost: `infracost breakdown` over
 `infra/aws/environments/<env>` with `infracost.tfvars` (the full environment) and `scaled-down.tfvars`, using
-`infra/aws/infracost-usage.yml`. The owner decides from those two numbers.
+`infra/aws/infracost-usage.yml`. The owner decides from those two numbers. Infracost's CLI 2.22.1 cannot scan this
+repository on Windows (docs/benchmarks/cloud-cost.md); run it on Linux or macOS, or read the CI job's comment on the
+pull request. The estimate from AWS's price list is in docs/benchmarks/cloud-cost.md.
 
 Tools: OpenTofu 1.13.11, the AWS CLI v2, kubectl, Helm 4.3.2, Python 3.
 
@@ -51,7 +72,8 @@ Then GitHub (Settings of the repository), which turns on the AWS jobs of `.githu
 | Variable | `TF_VAR_OWNER`, `TF_VAR_MONTHLY_BUDGET_USD` | as in `terraform.tfvars` |
 | Variable | `TF_VAR_CLUSTER_ADMIN_ARNS` | the list as JSON, e.g. `["arn:...:role/freightflow-ci-apply", "arn:...:role/<your SSO role>"]` |
 | Secret | `TF_VAR_BUDGET_EMAILS` | the budget alert addresses as JSON (a person's address: a secret, never a variable) |
-| Secret | `INFRACOST_API_KEY` | from `infracost auth login`; the cost difference on pull requests |
+| Variable | `TF_VAR_BACKUP_ACCOUNT_VAULT_ARN` | optional: the backup account's vault (step 7); unset or empty means none |
+| Secret | `INFRACOST_API_KEY` | Infracost Cloud, Org settings, API key (CLI 2's `auth login` gives none); the cost difference on pull requests |
 | Environment | `staging` | required reviewer: you; deployment branches: `main` only |
 | Environment | `staging-verify` | deployment branches: `main` only; no reviewer (it reads the demo logins, changes nothing) |
 
@@ -118,8 +140,91 @@ lacks ADMIN on `pg_monitor` (ADR 0060's open point); record what RDS gives and a
 Promotion is a commit: the new image index's digest (CI's `image-<service>` artifact on main) in
 `deploy/environments/staging/<service>.yaml`. Argo CD applies it; reverting the commit rolls it back.
 
-## 7. Taking staging down
+## 7. Optional: a backup account (ADR 0056)
 
-Delete the Applications (`kubectl -n argocd delete application staging`, which prunes everything it made), then
-`tofu destroy`. Backup recovery points stay in their locked vaults until their minimum retention (ADR 0056), and
-Kafka's volumes are kept (`reclaimPolicy: Retain`) until deleted by hand.
+The only copy that survives this account being closed is one in another account. Without one, skip this step.
+
+1. In Organizations, create a member account for backups only; reach it through Identity Center like this one.
+2. In the management account, AWS Backup, Settings: turn on **cross-account backup**. Only the management account can.
+3. In the backup account, in eu-central-1: a customer managed KMS key, and a backup vault encrypted with it, locked in
+   compliance mode (the same 7 and 35 days as `modules/backup`). Give the vault an access policy that allows
+   `backup:CopyIntoBackupVault` to this account (`arn:aws:iam::<this account>:root`), and nothing else.
+4. Here, set `backup_account_vault_arn` to that vault's ARN in `terraform.tfvars` (and as `TF_VAR_BACKUP_ACCOUNT_VAULT_ARN`
+   in GitHub's variables), then plan and apply. The environment's key then lets the backup account use it
+   (`BackupAccountCopiesRecoveryPoints`), which AWS Backup requires for a copy encrypted with a customer managed key,
+   and the daily snapshot rule copies there too.
+5. The next morning, check AWS Backup's copy jobs in this account: the copy to the backup account must be
+   "Completed".
+
+## 8. Taking staging down
+
+In this order. Karpenter's nodes and the Kubernetes volumes are not in OpenTofu's state, so the cluster must remove
+them itself before it goes.
+
+```sh
+aws eks update-kubeconfig --name freightflow-staging --region eu-central-1
+
+# 1. Argo CD stops putting things back.
+kubectl -n argocd patch application staging --type json -p '[{"op":"remove","path":"/spec/syncPolicy"}]'
+for app in $(kubectl -n argocd get applications -o name); do
+  kubectl -n argocd patch "$app" --type json -p '[{"op":"remove","path":"/spec/syncPolicy"}]'
+done
+
+# 2. The volumes' ids, kept: every class is reclaimPolicy Retain, so each EBS volume outlives its claim.
+kubectl get pv -o custom-columns=VOLUME:.spec.csi.volumeHandle --no-headers > staging-volumes.txt
+
+# 3. The workloads, then the nodes Karpenter made: deleting the NodePool and EC2NodeClass makes Karpenter drain and
+#    terminate its instances and remove its instance profile, while it still runs on the system nodes.
+kubectl -n argocd delete application api-gateway banking-service logistics-service notification-service \
+  keycloak telemetry observability kube-prometheus-stack loki tempo platform --wait
+kubectl -n argocd delete application nodes --wait
+kubectl get nodeclaims                     # none left; repeat until so
+```
+
+Then the infrastructure:
+
+```sh
+cd infra/aws/environments/staging
+tofu destroy
+```
+
+What `tofu destroy` cannot remove, and why:
+
+| Left behind | Why | Until | Then |
+| --- | --- | --- | --- |
+| Recovery points in the `*-primary` and `*-copy` vaults | Vault Lock, compliance mode: nobody, root included, deletes one before its lifecycle ends (ADR 0056) | 7 days (continuous), 14 (snapshot copies) | They expire; run `tofu destroy` again, which deletes the empty vaults and the keys |
+| The two vaults and both KMS keys | AWS deletes a vault only when it is empty; the keys are kept while a vault depends on them | as above | the second `tofu destroy` |
+| RDS final snapshots (`freightflow-staging-<db>-final`) | `skip_final_snapshot = false`: the last state of each database is kept | until deleted | `aws rds delete-db-snapshot --db-snapshot-identifier <id>` for each, when no longer wanted; one to keep must be copied with a key that stays, because the second `tofu destroy` schedules the environment's key for deletion and 30 days later the snapshot cannot be read |
+| RDS retained automated backups, here and in eu-west-1 | `delete_automated_backups = false` | their retention period (7 days) | nothing; or `aws rds delete-db-instance-automated-backup` |
+| The EBS volumes in `staging-volumes.txt` | `reclaimPolicy: Retain` | until deleted | `aws ec2 delete-volume --volume-id <id>` for each, after checking it is `available` |
+| KMS keys, after the second destroy | scheduled for deletion, 30 days' wait; not billed while pending | 30 days | nothing |
+
+EKS can recreate its control plane's log group (`/aws/eks/freightflow-staging/cluster`) from logs still in flight
+while the cluster is deleted, untagged: `aws logs describe-log-groups --log-group-name-prefix /aws/eks/freightflow-staging`
+finds it, and `aws logs delete-log-group` removes it.
+
+The NS records for `staging.freightflow` at name.com point nowhere once the zone is gone: remove them there.
+
+Check nothing billable is left: Cost Explorer the next day, and
+`aws resourcegroupstaggingapi get-resources --tag-filters Key=service,Values=freightflow --region eu-central-1` (and
+`--region eu-west-1`) lists only what the table above expects.
+
+## 9. Back to nothing: the bootstrap
+
+Only when no environment is left, since every state lives in its bucket. The state moves back to a local file first,
+because the bucket is about to go.
+
+```sh
+cd infra/aws/bootstrap
+cp bootstrap_override.tf.example bootstrap_override.tf
+tofu init -migrate-state                        # answer yes: copy the state from S3 to bootstrap.tfstate
+bucket=$(tofu output -raw state_bucket)
+# The bucket is versioned: every version and delete marker must go before it can.
+aws s3api delete-objects --bucket "$bucket" --delete "$(aws s3api list-object-versions --bucket "$bucket" \
+  --query '{Objects: [Versions[], DeleteMarkers[]][][].{Key: Key, VersionId: VersionId}}' --output json)"
+tofu destroy
+rm bootstrap_override.tf bootstrap.tfstate bootstrap.tfstate.backup backend.hcl
+```
+
+The state key is scheduled for deletion (30 days). Then the GitHub variables, secrets and environments of step 1 can
+go, and the account itself can be closed (Account, Close account) or kept with nothing billable in it.
