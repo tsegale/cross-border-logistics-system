@@ -70,3 +70,4 @@ Format: [Michael Nygard's template](https://cognitect.com/blog/2011/11/15/docume
 | [0063](0063-scaling-cpu-for-http-kafka-lag-for-consumers.md) | Scaling: CPU for the HTTP services, Kafka lag for the consumer | Accepted |
 | [0064](0064-ci-cd-to-aws-oidc-plans-on-pull-requests-approved-applies.md) | CI/CD to AWS: OIDC, plans on pull requests, approved applies, a check after each deploy | Accepted |
 | [0065](0065-observability-in-the-cloud.md) | Observability in the cloud: the in-cluster stack, and CloudWatch for what only AWS sees | Accepted |
+| [0066](0066-staging-in-time-boxed-sessions.md) | Staging in time-boxed sessions: a standing root, an ordered teardown, a hard stop on spending | Accepted |
