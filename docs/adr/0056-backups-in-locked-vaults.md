@@ -47,10 +47,11 @@ Three layers, each answering a different loss:
   steps in docs/deployment.md, because it is the owner's account to create.
 
 ## Consequences
-- **A teardown leaves locked recovery points behind** until their lifecycles end (14 days at most in staging):
-  staging's "destroy" cannot remove them, nor their vaults, which AWS deletes only empty, nor the keys the vaults
-  depend on. A second `tofu destroy` after that removes the rest (docs/deployment.md, step 8). Their storage is billed
-  meanwhile (docs/benchmarks/cloud-cost.md).
+- **The vaults and the keys outlive the environment** (ADR 0066): a locked vault holding recovery points cannot be
+  deleted, nor its lock after the grace time, and a recovery point is unreadable once its key is deleted. So the vaults
+  and both keys are made by `infra/aws/standing`, which is never destroyed while the account is in use; staging's
+  backup plan writes into them by name, and its teardown leaves only recovery points, until their lifecycles end (14
+  days at most). Their storage is billed meanwhile (docs/benchmarks/cloud-cost.md).
 - The RDS restore drill (section 1) restores from the vault as well as from RDS's own backups, so both paths are
   measured, and ends with the invariant auditor.
 - KMS keys in both regions must outlive the recovery points they encrypt: their deletion window is 30 days and
