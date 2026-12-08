@@ -1,6 +1,7 @@
 # The AWS environments (Phase 8, section 3; ADRs 0050, 0064). Pull requests: format, validate, tflint, a security scan
 # of the OpenTofu and of what staging renders, the monthly cost difference, and a plan, posted to the pull request.
-# main: the same plan, applied only in the `staging` GitHub environment, which waits for the owner's approval.
+# main: the same plan, applied only in the `staging` GitHub environment, which waits for the owner's approval, and
+# only while a session has staging up (ADR 0066); otherwise the next session's bring-up applies main.
 #
 # AWS through OIDC only (infra/aws/bootstrap): the plan role reads, the apply role is assumable only from a job bound
 # to an approved environment. Until the owner sets the repository variables AWS_PLAN_ROLE_ARN, AWS_APPLY_ROLE_ARN and
@@ -27,7 +28,7 @@ env:
   TOFU_IMAGE: ghcr.io/opentofu/opentofu@sha256:5223c0208298aa2af371ed072cb2401b60823c5508e56060d0b89d60c19a691f
   TFLINT_IMAGE: ghcr.io/terraform-linters/tflint:v0.66.0@sha256:65b9944a9274c4989492c1d79998c2801664bf8a55fddb4bd3a9e6d73a006ddc
   INFRACOST_IMAGE: infracost/infracost:ci-0.10.54@sha256:740949ff00c29c7985a5fa629275db499ffc13a01de44454ad077748a3907ef3
-  ROOTS: infra/aws/bootstrap infra/aws/environments/staging
+  ROOTS: infra/aws/bootstrap infra/aws/standing infra/aws/environments/staging
 
 jobs:
   static:
@@ -146,12 +147,9 @@ jobs:
       pull-requests: write
     env:
       TF_VAR_owner: ${{ vars.TF_VAR_OWNER }}
-      TF_VAR_monthly_budget_usd: ${{ vars.TF_VAR_MONTHLY_BUDGET_USD }}
       TF_VAR_cluster_admin_arns: ${{ vars.TF_VAR_CLUSTER_ADMIN_ARNS }}
       # Empty until the backup account exists (ADR 0056, docs/deployment.md step 7).
       TF_VAR_backup_account_vault_arn: ${{ vars.TF_VAR_BACKUP_ACCOUNT_VAULT_ARN }}
-      # A person's address: a secret, never a variable or a file in git.
-      TF_VAR_budget_emails: ${{ secrets.TF_VAR_BUDGET_EMAILS }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
@@ -165,7 +163,7 @@ jobs:
         run: |
           docker run --rm -v "$PWD:/w" -w /w/infra/aws/environments/staging \
             -e AWS_ACCESS_KEY_ID -e AWS_SECRET_ACCESS_KEY -e AWS_SESSION_TOKEN -e AWS_REGION \
-            -e TF_VAR_owner -e TF_VAR_monthly_budget_usd -e TF_VAR_cluster_admin_arns -e TF_VAR_backup_account_vault_arn -e TF_VAR_budget_emails \
+            -e TF_VAR_owner -e TF_VAR_cluster_admin_arns -e TF_VAR_backup_account_vault_arn \
             -e TF_IN_AUTOMATION=1 --entrypoint sh "$TOFU_IMAGE" -c "
               tofu init -input=false -lockfile=readonly -backend-config=bucket=$BUCKET -backend-config=region=eu-central-1 > /dev/null &&
               tofu plan -input=false -no-color -lock-timeout=5m -out=staging.tfplan > /w/plan.txt; status=\$?;
@@ -203,6 +201,10 @@ jobs:
     needs: [static, security]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.AWS_APPLY_ROLE_ARN != ''
     runs-on: ubuntu-24.04
+    # Never beside a session's bring-up or teardown (staging-up.yml, staging-teardown.yml).
+    concurrency:
+      group: staging-session
+      cancel-in-progress: false
     # The owner approves each apply here (environment protection: required reviewer); only a job bound to this
     # environment can assume the apply role (its trust names environment:staging).
     environment: staging
@@ -211,11 +213,9 @@ jobs:
       id-token: write
     env:
       TF_VAR_owner: ${{ vars.TF_VAR_OWNER }}
-      TF_VAR_monthly_budget_usd: ${{ vars.TF_VAR_MONTHLY_BUDGET_USD }}
       TF_VAR_cluster_admin_arns: ${{ vars.TF_VAR_CLUSTER_ADMIN_ARNS }}
       # Empty until the backup account exists (ADR 0056, docs/deployment.md step 7).
       TF_VAR_backup_account_vault_arn: ${{ vars.TF_VAR_BACKUP_ACCOUNT_VAULT_ARN }}
-      TF_VAR_budget_emails: ${{ secrets.TF_VAR_BUDGET_EMAILS }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
@@ -223,13 +223,25 @@ jobs:
           role-to-assume: ${{ vars.AWS_APPLY_ROLE_ARN }}
           role-session-name: apply-${{ github.run_id }}
           aws-region: eu-central-1
+      # Staging exists only during a session (ADR 0066): a change merged while it is down is applied by the next
+      # session's bring-up, never by building staging here outside one.
+      - name: Is staging up?
+        id: up
+        run: |
+          if aws eks describe-cluster --name freightflow-staging > /dev/null 2>&1; then
+            echo "up=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "up=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::Staging is down; the next session (staging-up.yml) applies main."
+          fi
       - name: Plan, then apply exactly that plan
+        if: steps.up.outputs.up == 'true'
         env:
           BUCKET: ${{ vars.TF_STATE_BUCKET }}
         run: |
           docker run --rm -v "$PWD:/w" -w /w/infra/aws/environments/staging \
             -e AWS_ACCESS_KEY_ID -e AWS_SECRET_ACCESS_KEY -e AWS_SESSION_TOKEN -e AWS_REGION \
-            -e TF_VAR_owner -e TF_VAR_monthly_budget_usd -e TF_VAR_cluster_admin_arns -e TF_VAR_backup_account_vault_arn -e TF_VAR_budget_emails \
+            -e TF_VAR_owner -e TF_VAR_cluster_admin_arns -e TF_VAR_backup_account_vault_arn \
             -e TF_IN_AUTOMATION=1 --entrypoint sh "$TOFU_IMAGE" -c "
               set -e
               tofu init -input=false -lockfile=readonly -backend-config=bucket=$BUCKET -backend-config=region=eu-central-1 > /dev/null
@@ -239,6 +251,7 @@ jobs:
       # The addresses the charts need (ADR 0060), proposed as a pull request when they changed: what reaches the
       # cluster is still a reviewed commit.
       - name: The environment's aws.yaml, from the outputs
+        if: steps.up.outputs.up == 'true'
         run: |
           python3 scripts/aws_values.py staging outputs.json
           rm -f outputs.json
@@ -249,6 +262,7 @@ jobs:
             echo "::notice::deploy/environments/staging/aws.yaml changed; commit it from the artifact (docs/deployment.md)."
           fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.up.outputs.up == 'true'
         with:
           name: staging-aws-yaml-${{ github.run_id }}
           path: deploy/environments/staging/aws.yaml

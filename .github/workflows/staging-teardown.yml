@@ -1,0 +1,73 @@
+# Takes staging down (ADR 0066, scripts/staging_teardown.sh): on demand, and every evening at 22:00 Windhoek time
+# (20:00 UTC; Namibia keeps UTC+2 all year) if it is still up, so no session outlives its day. The scheduled run first
+# asks the leftover check whether anything beyond the expected leftovers exists; if not, staging is down and it stops.
+#
+# Its role (freightflow-ci-teardown, infra/aws/bootstrap) is assumable only from the staging-teardown environment,
+# which has no reviewer so the schedule runs unattended, and is not the role the budget's hard stop denies: past the
+# budget nothing new is applied, and what exists can still be taken down. GitHub may start a scheduled run late under
+# load, and disables schedules in a repository without activity for 60 days.
+name: Staging teardown
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "0 20 * * *"
+
+permissions:
+  contents: read
+
+concurrency:
+  # Never beside a bring-up, and never cancelled half way.
+  group: staging-session
+  cancel-in-progress: false
+
+env:
+  TOFU_IMAGE: ghcr.io/opentofu/opentofu@sha256:5223c0208298aa2af371ed072cb2401b60823c5508e56060d0b89d60c19a691f
+
+jobs:
+  teardown:
+    name: Take staging down, then check what is left
+    if: vars.AWS_TEARDOWN_ROLE_ARN != ''
+    runs-on: ubuntu-24.04
+    environment: staging-teardown
+    timeout-minutes: 170
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      TF_STATE_BUCKET: ${{ vars.TF_STATE_BUCKET }}
+      TF_VAR_owner: ${{ vars.TF_VAR_OWNER }}
+      TF_VAR_cluster_admin_arns: ${{ vars.TF_VAR_CLUSTER_ADMIN_ARNS }}
+      TF_VAR_backup_account_vault_arn: ${{ vars.TF_VAR_BACKUP_ACCOUNT_VAULT_ARN }}
+      TF_IN_AUTOMATION: "1"
+      OUT: session-out
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        with:
+          role-to-assume: ${{ vars.AWS_TEARDOWN_ROLE_ARN }}
+          role-session-name: teardown-${{ github.run_id }}
+          aws-region: eu-central-1
+          role-duration-seconds: 10800
+      - name: Is staging up?
+        id: up
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" == schedule ]] && python3 scripts/staging_leftovers.py --wait 0 > /dev/null; then
+            echo "Staging is down: only the expected leftovers exist." | tee -a "$GITHUB_STEP_SUMMARY"
+            echo "up=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "up=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Teardown, timed, ending with the leftover check
+        if: steps.up.outputs.up == 'true'
+        run: |
+          status=0
+          scripts/staging_teardown.sh || status=$?
+          [[ -f "$OUT/teardown.md" ]] && cat "$OUT/teardown.md" >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always() && steps.up.outputs.up == 'true'
+        with:
+          name: staging-teardown-${{ github.run_id }}
+          path: session-out/
+          retention-days: 90

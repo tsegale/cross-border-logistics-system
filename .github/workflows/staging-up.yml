@@ -1,0 +1,73 @@
+# Brings staging up for a session (ADR 0066, scripts/staging_up.sh): apply, the addresses into git, Argo CD, every
+# application healthy, then the smoke test and the invariant audit through the public edge, each phase timed. Bound to
+# the staging environment, so it waits for the owner's approval; its timings start after it. The 22:00 teardown
+# (staging-teardown.yml) ends the session if nothing else does.
+#
+# It pushes deploy/environments/staging/aws.yaml to main when the apply's addresses changed: addresses and ARNs only,
+# the output of the approved apply, never an image (ADR 0066 narrows ADR 0060's reviewed commit for this one file).
+name: Staging up
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: staging-session
+  cancel-in-progress: false
+
+env:
+  TOFU_IMAGE: ghcr.io/opentofu/opentofu@sha256:5223c0208298aa2af371ed072cb2401b60823c5508e56060d0b89d60c19a691f
+
+jobs:
+  up:
+    name: Bring staging up to a passing smoke test
+    if: vars.AWS_APPLY_ROLE_ARN != '' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    environment: staging
+    timeout-minutes: 170
+    permissions:
+      contents: write
+      id-token: write
+    env:
+      TF_STATE_BUCKET: ${{ vars.TF_STATE_BUCKET }}
+      TF_VAR_owner: ${{ vars.TF_VAR_OWNER }}
+      TF_VAR_cluster_admin_arns: ${{ vars.TF_VAR_CLUSTER_ADMIN_ARNS }}
+      TF_VAR_backup_account_vault_arn: ${{ vars.TF_VAR_BACKUP_ACCOUNT_VAULT_ARN }}
+      TF_IN_AUTOMATION: "1"
+      PUSH_ADDRESSES: "1"
+      OUT: session-out
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        with:
+          role-to-assume: ${{ vars.AWS_APPLY_ROLE_ARN }}
+          role-session-name: up-${{ github.run_id }}
+          aws-region: eu-central-1
+          role-duration-seconds: 10800
+      - name: Install Helm, checked against its published SHA-256
+        run: |
+          curl -fsSLo helm.tar.gz https://get.helm.sh/helm-v4.3.2-linux-amd64.tar.gz
+          echo "d1c0278d46beab79582d7e50f5b3dc206944ba8e577cde618513fd07daa53983  helm.tar.gz" | sha256sum -c -
+          tar -xzf helm.tar.gz linux-amd64/helm
+          sudo install -m 0755 linux-amd64/helm /usr/local/bin/helm
+          rm -rf helm.tar.gz linux-amd64
+      - name: The commit's author, should the addresses change
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+      - name: Bring-up, timed
+        run: |
+          status=0
+          scripts/staging_up.sh || status=$?
+          [[ -f "$OUT/up.md" ]] && cat "$OUT/up.md" >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: staging-up-${{ github.run_id }}
+          path: |
+            session-out/
+            !session-out/outputs.json
+          retention-days: 90

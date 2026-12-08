@@ -61,3 +61,6 @@ backend.hcl
 deploy/charts/*/charts/
 # The bootstrap's first apply runs on a local backend (infra/aws/bootstrap/bootstrap_override.tf.example).
 *_override.tf
+
+# What a staging session writes: timings, logs, the leftover report (scripts/staging_up.sh, staging_teardown.sh).
+session-out/
