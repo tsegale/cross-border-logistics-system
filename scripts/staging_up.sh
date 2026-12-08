@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Brings staging up from nothing to a passing smoke test (ADR 0066, docs/deployment.md step 2), timing each phase into
+# Brings staging up from nothing to a passing smoke test (ADR 0066, docs/deployment.md step 3), timing each phase into
 # $OUT/up.md (docs/benchmarks/cloud-up-down.md):
 #
 #   1. Preflight: the standing root is in place (zone, a certificate with at least 14 days left, the alerts topic,
@@ -41,7 +41,7 @@ aws sns get-topic-attributes --region "$REGION" \
 for secret in smtp alerting dcsa/carrier-kalahari-freight; do
   versions="$(aws secretsmanager list-secret-version-ids --region "$REGION" --secret-id "freightflow/${ENVIRONMENT}/${secret}" \
     --query 'length(Versions)' --output text 2>/dev/null || echo 0)"
-  [[ "$versions" != "0" ]] || die "freightflow/${ENVIRONMENT}/${secret} has no value yet (docs/deployment.md, step 3)"
+  [[ "$versions" != "0" ]] || die "freightflow/${ENVIRONMENT}/${secret} has no value yet (docs/deployment.md, step 2)"
 done
 
 phase "tofu apply"
