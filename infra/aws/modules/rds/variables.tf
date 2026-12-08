@@ -73,3 +73,9 @@ variable "deletion_protection" {
   description = "true in production; staging is torn down and rebuilt (section 1, cost controls)."
   type        = bool
 }
+
+variable "keep_backups_on_delete" {
+  description = "On delete, take a final snapshot and keep the automated backups (production); off for staging's sessions."
+  type        = bool
+  default     = true
+}

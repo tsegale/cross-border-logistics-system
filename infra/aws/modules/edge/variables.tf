@@ -7,6 +7,16 @@ variable "environment" {
   type = string
 }
 
+variable "zone_id" {
+  description = "The delegated zone (infra/aws/standing), where the api. alias is written."
+  type        = string
+}
+
+variable "certificate_arn" {
+  description = "The zone's certificate (infra/aws/standing), on the HTTPS listener."
+  type        = string
+}
+
 variable "zone_name" {
   description = "The delegated subdomain, e.g. staging.freightflow.mrparata.codes; api. and auth. live under it."
   type        = string

@@ -93,7 +93,7 @@ resource "aws_lb_listener" "https" {
   port              = 443
   protocol          = "HTTPS"
   ssl_policy        = "ELBSecurityPolicy-TLS13-1-2-Res-PQ-2025-09"
-  certificate_arn   = aws_acm_certificate_validation.this.certificate_arn
+  certificate_arn   = var.certificate_arn
   default_action {
     type             = "forward"
     target_group_arn = aws_lb_target_group.gateway.arn
@@ -121,7 +121,7 @@ resource "aws_wafv2_web_acl_association" "gateway" {
 
 # api.<zone>: the one public host, the API and Keycloak behind the gateway (ADR 0060).
 resource "aws_route53_record" "api" {
-  zone_id = aws_route53_zone.this.zone_id
+  zone_id = var.zone_id
   name    = "api.${var.zone_name}"
   type    = "A"
   alias {

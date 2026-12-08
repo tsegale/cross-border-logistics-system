@@ -72,15 +72,6 @@ variable "carrier_source_cidrs" {
   default     = []
 }
 
-variable "monthly_budget_usd" {
-  type = number
-}
-
-variable "budget_emails" {
-  description = "Set in the untracked terraform.tfvars (or TF_VAR_budget_emails in CI), never in git."
-  type        = list(string)
-}
-
 variable "backup_account_vault_arn" {
   description = "A locked vault in a separate backup account (ADR 0056); null or empty until that account exists."
   type        = string

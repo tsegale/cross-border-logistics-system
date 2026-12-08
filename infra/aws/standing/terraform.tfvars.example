@@ -1,0 +1,4 @@
+# Copy to terraform.tfvars (gitignored) and fill in. Applied by the owner only, never by CI (docs/deployment.md).
+owner              = "freightflow-platform"
+monthly_budget_usd = 100 # section 5's whole allowance; the applies stop at 100 % (ADR 0066)
+emails             = ["you@example.com"]

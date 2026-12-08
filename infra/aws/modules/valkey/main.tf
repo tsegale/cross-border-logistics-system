@@ -33,6 +33,8 @@ ephemeral "random_password" "gateway" {
 resource "aws_secretsmanager_secret" "gateway" {
   name       = "freightflow/${var.environment}/valkey/api-gateway"
   kms_key_id = var.kms_key_arn
+  # 0 deletes it at once, so an environment rebuilt the same day can create the name again (ADR 0066).
+  recovery_window_in_days = var.recovery_window_days
 }
 
 resource "aws_secretsmanager_secret_version" "gateway" {

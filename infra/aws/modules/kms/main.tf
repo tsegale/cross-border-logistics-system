@@ -1,5 +1,6 @@
 # The environment's customer-managed key: RDS, EBS, ElastiCache, Secrets Manager, CloudWatch Logs and the backups in
-# this region encrypt with it (ADR 0051). Rotated yearly by KMS. The account administers it through IAM; CloudWatch
+# this region encrypt with it (ADR 0051). Made by infra/aws/standing (ADR 0066), because the locked recovery points it
+# encrypts outlive every session and must stay readable. Rotated yearly by KMS. The account administers it through IAM; CloudWatch
 # Logs gets the grant it needs explicitly, because it does not act through IAM principals of the account. A separate
 # backup account (ADR 0056) may use it to copy the recovery points it encrypts into its own vault, as AWS Backup's
 # cross-account copy requires for a customer managed key.
@@ -28,10 +29,10 @@ data "aws_iam_policy_document" "key" {
     condition {
       test     = "ArnLike"
       variable = "kms:EncryptionContext:aws:logs:arn"
-      values   = ["arn:${data.aws_partition.current.partition}:logs:${var.region}:${data.aws_caller_identity.current.account_id}:log-group:/freightflow/${var.name}/*", "arn:${data.aws_partition.current.partition}:logs:${var.region}:${data.aws_caller_identity.current.account_id}:log-group:/aws/eks/freightflow-${var.name}/*"]
+      values   = ["arn:${data.aws_partition.current.partition}:logs:${var.region}:${data.aws_caller_identity.current.account_id}:log-group:/freightflow/${var.name}/*", "arn:${data.aws_partition.current.partition}:logs:${var.region}:${data.aws_caller_identity.current.account_id}:log-group:/aws/eks/freightflow-${var.name}/*", "arn:${data.aws_partition.current.partition}:logs:${var.region}:${data.aws_caller_identity.current.account_id}:log-group:/aws/rds/instance/freightflow-${var.name}-*"]
     }
   }
-  # CloudWatch alarms and EventBridge publish to the environment's alerts topic, which this key encrypts (module alarms).
+  # CloudWatch alarms and EventBridge publish to the alerts topic, which this key encrypts (infra/aws/standing).
   statement {
     sid       = "AlarmsPublishToTheEncryptedTopic"
     actions   = ["kms:Decrypt", "kms:GenerateDataKey*"]

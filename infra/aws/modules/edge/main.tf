@@ -1,48 +1,5 @@
-# The public edge (ADR 0057): a Route 53 zone delegated from the owner's domain, an ACM certificate for it, the WAF
-# web ACL, and the gateway's load balancer with its alias record (load-balancer.tf).
-
-resource "aws_route53_zone" "this" {
-  name    = var.zone_name
-  comment = "FreightFlow ${var.environment}: delegated from the parent domain's DNS (docs/deployment.md)"
-}
-
-resource "aws_acm_certificate" "this" {
-  domain_name               = var.zone_name
-  subject_alternative_names = ["*.${var.zone_name}"]
-  validation_method         = "DNS"
-  key_algorithm             = "EC_prime256v1"
-  lifecycle {
-    create_before_destroy = true
-  }
-}
-
-resource "aws_route53_record" "validation" {
-  for_each = {
-    for option in aws_acm_certificate.this.domain_validation_options : option.domain_name => option
-  }
-  zone_id         = aws_route53_zone.this.zone_id
-  name            = each.value.resource_record_name
-  type            = each.value.resource_record_type
-  records         = [each.value.resource_record_value]
-  ttl             = 300
-  allow_overwrite = true
-}
-
-# Completes only once the parent domain delegates the zone: the first apply creates the zone, the owner adds its NS
-# records at the registrar, the second apply waits here (docs/deployment.md).
-resource "aws_acm_certificate_validation" "this" {
-  certificate_arn         = aws_acm_certificate.this.arn
-  validation_record_fqdns = [for record in aws_route53_record.validation : record.fqdn]
-}
-
-# Only the parent zone's CAA would bind issuers for names under it; this zone says only Amazon may issue for it.
-resource "aws_route53_record" "caa" {
-  zone_id = aws_route53_zone.this.zone_id
-  name    = var.zone_name
-  type    = "CAA"
-  ttl     = 3600
-  records = ["0 issue \"amazon.com\"", "0 issuewild \"amazon.com\""]
-}
+# The public edge (ADR 0057): the WAF web ACL, and the gateway's load balancer with its alias record
+# (load-balancer.tf). The zone and the certificate are infra/aws/standing's, which outlives every session (ADR 0066).
 
 # --- WAF ------------------------------------------------------------------------------------------------------------
 

@@ -1,49 +1,11 @@
 # What only AWS sees, alarmed in CloudWatch (section 4, ADR 0065): the databases, the cache, the load balancer and its
 # targets, the WAF, the NAT gateway, and failed backups. Everything the services report about themselves is Prometheus'
-# (the same rules as on the laptop); these are the parts no pod can measure. Every alarm goes to one SNS topic,
-# encrypted with the environment's key, mailed to the owner (the subscription is confirmed by a link in the first mail).
+# (the same rules as on the laptop); these are the parts no pod can measure. Every alarm goes to the alerts topic of
+# infra/aws/standing, whose subscriptions are confirmed once and outlive every session (ADR 0066).
 
 locals {
   rds_instances  = { for db in var.databases : db => "${var.name}-${db}" }
   valkey_members = [for i in range(1, var.valkey_nodes + 1) : format("%s-%03d", var.valkey_replication_group_id, i)]
-}
-
-resource "aws_sns_topic" "alerts" {
-  name              = "${var.name}-alerts"
-  kms_master_key_id = var.kms_key_arn
-}
-
-# By position, not by address: the addresses are sensitive and would otherwise name the resources in every plan. Only
-# how many there are is revealed.
-resource "aws_sns_topic_subscription" "email" {
-  count     = nonsensitive(length(var.emails))
-  topic_arn = aws_sns_topic.alerts.arn
-  protocol  = "email"
-  endpoint  = var.emails[count.index]
-}
-
-data "aws_iam_policy_document" "alerts" {
-  statement {
-    sid     = "CloudWatchAndEventBridgeOfThisAccount"
-    actions = ["sns:Publish"]
-    principals {
-      type        = "Service"
-      identifiers = ["cloudwatch.amazonaws.com", "events.amazonaws.com"]
-    }
-    resources = [aws_sns_topic.alerts.arn]
-    condition {
-      test     = "StringEquals"
-      variable = "aws:SourceAccount"
-      values   = [data.aws_caller_identity.current.account_id]
-    }
-  }
-}
-
-data "aws_caller_identity" "current" {}
-
-resource "aws_sns_topic_policy" "alerts" {
-  arn    = aws_sns_topic.alerts.arn
-  policy = data.aws_iam_policy_document.alerts.json
 }
 
 # --- RDS, per database ----------------------------------------------------------------------------------------------
@@ -60,8 +22,8 @@ resource "aws_cloudwatch_metric_alarm" "rds_cpu" {
   evaluation_periods  = 3
   threshold           = 80
   comparison_operator = "GreaterThanThreshold"
-  alarm_actions       = [aws_sns_topic.alerts.arn]
-  ok_actions          = [aws_sns_topic.alerts.arn]
+  alarm_actions       = [var.alerts_topic_arn]
+  ok_actions          = [var.alerts_topic_arn]
 }
 
 resource "aws_cloudwatch_metric_alarm" "rds_storage" {
@@ -76,8 +38,8 @@ resource "aws_cloudwatch_metric_alarm" "rds_storage" {
   evaluation_periods  = 1
   threshold           = 2147483648
   comparison_operator = "LessThanThreshold"
-  alarm_actions       = [aws_sns_topic.alerts.arn]
-  ok_actions          = [aws_sns_topic.alerts.arn]
+  alarm_actions       = [var.alerts_topic_arn]
+  ok_actions          = [var.alerts_topic_arn]
 }
 
 resource "aws_cloudwatch_metric_alarm" "rds_memory" {
@@ -92,8 +54,8 @@ resource "aws_cloudwatch_metric_alarm" "rds_memory" {
   evaluation_periods  = 3
   threshold           = 134217728
   comparison_operator = "LessThanThreshold"
-  alarm_actions       = [aws_sns_topic.alerts.arn]
-  ok_actions          = [aws_sns_topic.alerts.arn]
+  alarm_actions       = [var.alerts_topic_arn]
+  ok_actions          = [var.alerts_topic_arn]
 }
 
 # The connection budget (ADR 0063): the services at their ceilings need up to 114 of the 200 this environment allows
@@ -110,8 +72,8 @@ resource "aws_cloudwatch_metric_alarm" "rds_connections" {
   evaluation_periods  = 5
   threshold           = var.connection_alarm
   comparison_operator = "GreaterThanThreshold"
-  alarm_actions       = [aws_sns_topic.alerts.arn]
-  ok_actions          = [aws_sns_topic.alerts.arn]
+  alarm_actions       = [var.alerts_topic_arn]
+  ok_actions          = [var.alerts_topic_arn]
 }
 
 # --- ElastiCache for Valkey, per node ------------------------------------------------------------------------------
@@ -128,8 +90,8 @@ resource "aws_cloudwatch_metric_alarm" "valkey_cpu" {
   evaluation_periods  = 3
   threshold           = 80
   comparison_operator = "GreaterThanThreshold"
-  alarm_actions       = [aws_sns_topic.alerts.arn]
-  ok_actions          = [aws_sns_topic.alerts.arn]
+  alarm_actions       = [var.alerts_topic_arn]
+  ok_actions          = [var.alerts_topic_arn]
 }
 
 resource "aws_cloudwatch_metric_alarm" "valkey_memory" {
@@ -144,8 +106,8 @@ resource "aws_cloudwatch_metric_alarm" "valkey_memory" {
   evaluation_periods  = 2
   threshold           = 80
   comparison_operator = "GreaterThanThreshold"
-  alarm_actions       = [aws_sns_topic.alerts.arn]
-  ok_actions          = [aws_sns_topic.alerts.arn]
+  alarm_actions       = [var.alerts_topic_arn]
+  ok_actions          = [var.alerts_topic_arn]
 }
 
 # --- The load balancer and its targets ------------------------------------------------------------------------------
@@ -164,8 +126,8 @@ resource "aws_cloudwatch_metric_alarm" "alb_5xx" {
   threshold           = 10
   comparison_operator = "GreaterThanThreshold"
   treat_missing_data  = "notBreaching"
-  alarm_actions       = [aws_sns_topic.alerts.arn]
-  ok_actions          = [aws_sns_topic.alerts.arn]
+  alarm_actions       = [var.alerts_topic_arn]
+  ok_actions          = [var.alerts_topic_arn]
 }
 
 resource "aws_cloudwatch_metric_alarm" "alb_no_healthy_target" {
@@ -180,8 +142,8 @@ resource "aws_cloudwatch_metric_alarm" "alb_no_healthy_target" {
   threshold           = 1
   comparison_operator = "LessThanThreshold"
   treat_missing_data  = "breaching"
-  alarm_actions       = [aws_sns_topic.alerts.arn]
-  ok_actions          = [aws_sns_topic.alerts.arn]
+  alarm_actions       = [var.alerts_topic_arn]
+  ok_actions          = [var.alerts_topic_arn]
 }
 
 resource "aws_cloudwatch_metric_alarm" "alb_unhealthy_target" {
@@ -196,8 +158,8 @@ resource "aws_cloudwatch_metric_alarm" "alb_unhealthy_target" {
   threshold           = 0
   comparison_operator = "GreaterThanThreshold"
   treat_missing_data  = "notBreaching"
-  alarm_actions       = [aws_sns_topic.alerts.arn]
-  ok_actions          = [aws_sns_topic.alerts.arn]
+  alarm_actions       = [var.alerts_topic_arn]
+  ok_actions          = [var.alerts_topic_arn]
 }
 
 resource "aws_cloudwatch_metric_alarm" "alb_latency" {
@@ -212,8 +174,8 @@ resource "aws_cloudwatch_metric_alarm" "alb_latency" {
   threshold           = 1
   comparison_operator = "GreaterThanThreshold"
   treat_missing_data  = "notBreaching"
-  alarm_actions       = [aws_sns_topic.alerts.arn]
-  ok_actions          = [aws_sns_topic.alerts.arn]
+  alarm_actions       = [var.alerts_topic_arn]
+  ok_actions          = [var.alerts_topic_arn]
 }
 
 # --- WAF: a burst of blocked requests is an attack in progress (or a rule blocking real customers) --------------------
@@ -230,8 +192,8 @@ resource "aws_cloudwatch_metric_alarm" "waf_blocked" {
   threshold           = var.waf_blocked_alarm
   comparison_operator = "GreaterThanThreshold"
   treat_missing_data  = "notBreaching"
-  alarm_actions       = [aws_sns_topic.alerts.arn]
-  ok_actions          = [aws_sns_topic.alerts.arn]
+  alarm_actions       = [var.alerts_topic_arn]
+  ok_actions          = [var.alerts_topic_arn]
 }
 
 # --- NAT gateway: the services' only way to the ECB, the Bank of Namibia, SES and image pulls -----------------------
@@ -248,8 +210,8 @@ resource "aws_cloudwatch_metric_alarm" "nat_ports" {
   threshold           = 0
   comparison_operator = "GreaterThanThreshold"
   treat_missing_data  = "notBreaching"
-  alarm_actions       = [aws_sns_topic.alerts.arn]
-  ok_actions          = [aws_sns_topic.alerts.arn]
+  alarm_actions       = [var.alerts_topic_arn]
+  ok_actions          = [var.alerts_topic_arn]
 }
 
 # --- AWS Backup: a job that failed, aborted or expired (ADR 0056) --------------------------------------------------
@@ -266,5 +228,5 @@ resource "aws_cloudwatch_event_rule" "backup_failed" {
 
 resource "aws_cloudwatch_event_target" "backup_failed" {
   rule = aws_cloudwatch_event_rule.backup_failed.name
-  arn  = aws_sns_topic.alerts.arn
+  arn  = var.alerts_topic_arn
 }

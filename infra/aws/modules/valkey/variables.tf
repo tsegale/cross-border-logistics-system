@@ -41,3 +41,9 @@ variable "password_version" {
   type        = number
   default     = 1
 }
+
+variable "recovery_window_days" {
+  description = "Days the deleted AUTH secret can be restored; 0 deletes it at once."
+  type        = number
+  default     = 30
+}
