@@ -12,6 +12,18 @@ the gateway), applies one fault, removes it, and checks:
 
 Experiments: kill-banking, kill-kafka, partition-banking, slow-banking-db, keycloak-down, redis-down, clock-skew,
 certificate-expiry. Needs the chaos overlay for partition-banking and slow-banking-db.
+
+On Kubernetes (Phase 8, docs/chaos/cloud-sessions.md) the same steady state, recovery, settling and auditor around the
+faults of scripts/chaos_cloud.py: keda-scale-up, rollout-under-load, keycloak-pod-lost, valkey-primary-lost,
+kafka-broker-lost, node-drained-during-rollout, rds-failover, zone-lost, pitr-restore.
+
+    FREIGHTFLOW_TARGET=kubernetes python scripts/chaos.py --target kind keycloak-pod-lost --out chaos
+    export FREIGHTFLOW_TARGET=remote FREIGHTFLOW_CLUSTER=1 GATEWAY_URL=https://api.<zone> KEYCLOAK_URL=https://api.<zone>
+    python scripts/chaos.py --target staging rds-failover --out chaos
+    python scripts/chaos.py --target staging --dry-run all     # every command, in order; nothing is called
+
+kind runs the pod and node faults; the AWS faults (valkey-primary-lost, rds-failover, zone-lost) only in a dry run.
+On staging the steady state books through the public edge (WAF, the load balancer), 1 a second.
 """
 from __future__ import annotations
 
@@ -23,7 +35,6 @@ import sys
 import threading
 import time
 import urllib.error
-import urllib.request
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -31,12 +42,18 @@ from pathlib import Path
 REPOSITORY = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPOSITORY / "benchmarks"))
 sys.path.insert(0, str(REPOSITORY / "scripts"))
+import chaos_cloud  # noqa: E402
+import cluster  # noqa: E402
 import events_to_email as harness  # noqa: E402
-from internal_ca import ssl_context  # noqa: E402
+from cloud_ops import Ops  # noqa: E402
 
 COMPOSE = ["docker", "compose", "--project-directory", str(REPOSITORY),
            "-f", str(REPOSITORY / "docker-compose.yml"), "-f", str(REPOSITORY / "infra/chaos/compose.chaos.yml")]
 BASELINE_SECONDS = 30
+# Section 5 (docs/chaos/cloud-sessions.md): 60 s of steady state before a fault on Kubernetes.
+CLOUD_BASELINE_SECONDS = 60
+# FREIGHTFLOW_TARGET each --target needs (scripts/cluster.py).
+TARGETS = {"compose": "compose", "kind": "kubernetes", "staging": "remote"}
 RECOVERED_AFTER = 5   # consecutive successful bookings
 RECOVERY_TIMEOUT = 600
 SETTLE_TIMEOUT = 420
@@ -261,10 +278,8 @@ class Waiting(threading.Thread):
     def run(self) -> None:  # noqa: D401 threading's own method
         while not self.halt.is_set():
             try:
-                count = compose("exec", "-T", "logistics-db", "sh", "-c",
-                                'psql -U "$POSTGRES_USER" -d logistics -qtAXc '
-                                "\"SELECT count(*) FROM shipments WHERE status = 'AWAITING_PAYMENT'\"")
-                self.samples.append((time.time(), int(count.strip())))
+                count = cluster.count("logistics", "SELECT count(*) FROM shipments WHERE status = 'AWAITING_PAYMENT'")
+                self.samples.append((time.time(), count))
             except (RuntimeError, ValueError, subprocess.TimeoutExpired) as error:
                 log(f"waiting: {error}")
             self.halt.wait(5)
@@ -274,16 +289,33 @@ class Waiting(threading.Thread):
         return max(counts) if counts else None
 
 
-def experiment(name: str, account: str, run: str) -> dict:
-    fault, hypothesis = EXPERIMENTS[name]
+def experiment(name: str, account: str, run: str, target: str = "compose", ops: Ops | None = None) -> dict:
+    if target == "compose":
+        fault, hypothesis = EXPERIMENTS[name]
+        baseline = BASELINE_SECONDS
+
+        def apply() -> dict:
+            note = fault(account=account, run=run) if name == "kill-kafka" else fault()
+            return {"note": note}
+    else:
+        _, hypothesis, _ = chaos_cloud.EXPERIMENTS[name]
+        baseline = CLOUD_BASELINE_SECONDS
+
+        def apply() -> dict:
+            return chaos_cloud.call(name, chaos_cloud.Fault(ops, account, run))
     log(f"{name}: {hypothesis}")
     traffic = Traffic(account, f"{run}-{name}")
     traffic.start()
     waiting = Waiting()
     waiting.start()
-    time.sleep(BASELINE_SECONDS)
+    time.sleep(baseline)
     fault_start = time.time()
-    note = fault(account=account, run=run) if name == "kill-kafka" else fault()
+    try:
+        measured = apply()
+    except Exception as error:  # noqa: BLE001 a fault that fails half way is a result, recorded
+        log(f"{name}: the fault failed: {error}")
+        measured = {"note": f"the fault failed: {error}", "fault_error": str(error)}
+    note = measured.pop("note")
     fault_end = time.time()
     log(f"{name}: {note}")
     deadline = time.time() + RECOVERY_TIMEOUT
@@ -299,16 +331,18 @@ def experiment(name: str, account: str, run: str) -> dict:
     settled = settle(booked)
     verdict = audit()
     result = {
-        "experiment": name, "hypothesis": hypothesis, "fault": note,
-        "steady_state": traffic.window(fault_start - BASELINE_SECONDS, fault_start),
+        "experiment": name, "target": target, "hypothesis": hypothesis, "fault": note,
+        "steady_state": traffic.window(fault_start - baseline, fault_start),
         "during_fault": traffic.window(fault_start, fault_end),
         "after_fault": traffic.window(fault_end, end),
         "fault_seconds": round(fault_end - fault_start),
         "recovered_seconds_after_fault": round(recovered - fault_end) if recovered else None,
         # Peak bookings waiting for payment: the steady state's, then the fault's.
-        "awaiting_payment_peak": {"steady_state": waiting.peak(fault_start - BASELINE_SECONDS, fault_start),
+        "awaiting_payment_peak": {"steady_state": waiting.peak(fault_start - baseline, fault_start),
                                   "during_fault": waiting.peak(fault_start, fault_end),
                                   "after_fault": waiting.peak(fault_end, end)},
+        # What the fault measured beyond the steady state: failovers, replicas, the in-cluster load's failures.
+        "measured": measured,
         "settled": settled,
         "invariants_hold": verdict.get("holds"),
         "audit": verdict,
@@ -321,18 +355,51 @@ def experiment(name: str, account: str, run: str) -> dict:
     return result
 
 
+def dry_run(names: list[str], target: str) -> None:
+    """Every experiment's plan and every command its fault would run, in order; nothing is called."""
+    ops = Ops(target, dry_run=True)
+    for name in names:
+        _, hypothesis, where = chaos_cloud.EXPERIMENTS[name]
+        print(f"== {name} ({'runs' if target in where else 'dry run only'} on {target})")
+        print(f"   hypothesis: {hypothesis}")
+        print(f"   steady state: 1 booking a second through the gateway, {CLOUD_BASELINE_SECONDS} s before the fault")
+        chaos_cloud.call(name, chaos_cloud.Fault(ops, "<account>", "dryrun"))
+        print(f"   then: until {RECOVERED_AFTER} bookings in a row succeed, every booking settled within "
+              f"{SETTLE_TIMEOUT // 60} minutes, and scripts/audit_invariants.py", flush=True)
+    print(f"dry run: {len(names)} experiment(s), {len(ops.commands)} commands, none run")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("experiment", choices=[*EXPERIMENTS, "all"])
+    parser.add_argument("experiment", choices=[*EXPERIMENTS, *chaos_cloud.EXPERIMENTS, "all"])
+    parser.add_argument("--target", choices=list(TARGETS), default="compose")
+    parser.add_argument("--dry-run", action="store_true", help="kind, staging: print every command; call nothing")
     parser.add_argument("--json", help="one experiment's result")
     parser.add_argument("--out", default="chaos", help="with all: a directory, one file per experiment")
     args = parser.parse_args()
+    catalogue = EXPERIMENTS if args.target == "compose" else chaos_cloud.EXPERIMENTS
+    if args.experiment != "all" and args.experiment not in catalogue:
+        parser.error(f"{args.experiment} is not an experiment on {args.target}")
+    names = list(catalogue) if args.experiment == "all" else [args.experiment]
+    if args.dry_run:
+        if args.target == "compose":
+            parser.error("--dry-run is for kind and staging")
+        dry_run(names, args.target)
+        return
+    if cluster.TARGET != TARGETS[args.target] or (args.target == "staging" and not cluster.has_cluster()):
+        parser.error(f"--target {args.target} needs FREIGHTFLOW_TARGET={TARGETS[args.target]}"
+                     + (" and FREIGHTFLOW_CLUSTER=1 with kubectl on the cluster" if args.target == "staging" else ""))
+    if args.target == "kind":
+        if args.experiment == "all":
+            names = [name for name in names if "kind" in chaos_cloud.EXPERIMENTS[name][2]]
+    ops = None if args.target == "compose" else Ops(args.target)
+    if ops and args.target == "staging":
+        ops.root_paused()
     run = str(int(time.time()))
     _, account = harness.setup(run)
-    names = list(EXPERIMENTS) if args.experiment == "all" else [args.experiment]
     failed = []
     for name in names:
-        result = experiment(name, account, run)
+        result = experiment(name, account, run, args.target, ops)
         target = Path(args.json) if args.json and len(names) == 1 else Path(args.out) / f"{name}.json"
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(json.dumps(result, indent=2))
