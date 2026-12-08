@@ -86,6 +86,11 @@ and backups that an attacker who owns the account cannot delete. The laptop stac
   (`scripts/connection_budget.py`).
 - **Backups that survive the account** (ADR 0056): RDS's own backups replicated to eu-west-1, plus AWS Backup in
   compliance-mode locked vaults in both regions, which not even the root user can empty early.
+- **Staging in time-boxed sessions** (ADR 0066): built and torn down the same day, never left up. What a session must
+  not lose (DNS, the certificate, keys, locked vaults, secrets filled by hand, the budget) is a standing root applied
+  once; a teardown removes services, platform and nodes in order before `tofu destroy`, then fails on anything outside
+  the expected leftovers, and runs by itself at 22:00 Windhoek time. At 100 % of the budget an AWS Budgets action denies
+  CI's apply role.
 - **CI/CD without keys** (ADR 0064): GitHub's OIDC token assumes a read-only plan role on pull requests, an apply role
   only from main in an environment the owner approves, and a verify role that runs the smoke test and the invariant
   auditor against staging after each deploy. Every infrastructure pull request gets fmt, validate, tflint, Trivy, the
@@ -97,10 +102,11 @@ What is measured so far, all on a GitHub-hosted ubuntu-24.04 runner in the "Char
 charts install on kind and the smoke test passes (106 calls); three services rolled in turn under 4 bookings a second
 for 4 minutes, 961 bookings accepted and none failed, every outbox drained and the invariant audit clean; the
 admission policy admits the promoted image by digest and refuses it by tag or with another workflow's signature; KEDA
-reads the lag of every topic notification consumes. The monthly cost is estimated from AWS's price list at 1,224 USD
-for staging as built and 710 USD scaled down ([cloud-cost.md](docs/benchmarks/cloud-cost.md)); staging has not been
-applied yet, so the cloud chaos runs, the knee on EKS and the RDS restore are still to be measured. From an empty AWS
-account to a running system and back: [docs/deployment.md](docs/deployment.md).
+reads the lag of every topic notification consumes. Left up, staging would cost about 1,224 USD a month by AWS's price
+list (about 1.68 USD an hour; [cloud-cost.md](docs/benchmarks/cloud-cost.md)), so it runs in sessions planned in
+[cloud-sessions.md](docs/chaos/cloud-sessions.md). No session has run yet, so the cloud chaos runs, the knee on EKS,
+the RDS restore and the time to bring staging up and down ([cloud-up-down.md](docs/benchmarks/cloud-up-down.md)) are
+still to be measured. From an empty AWS account to a running system and back: [docs/deployment.md](docs/deployment.md).
 
 ## Phase 7: hardening
 
