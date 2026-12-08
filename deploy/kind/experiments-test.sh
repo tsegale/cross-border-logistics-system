@@ -1,0 +1,105 @@
+#!/usr/bin/env bash
+# Section 5's tooling on kind, so a session on staging needs no new code (docs/chaos/cloud-sessions.md): after
+# deploy/kind/up.sh, every experiment of scripts/chaos.py --target kind whose fault exists on kind runs for real, the
+# in-cluster knee runs one small rate, and every experiment and both sessions run as dry runs.
+#
+#   1. Dry runs: scripts/chaos.py --target staging --dry-run all, cloud_session.py session-1 and session-2 --dry-run,
+#      cloud_knee.py --target staging --dry-run. Each must exit 0 and print every step.
+#   2. The cluster as staging runs it where it matters here: two replicas of the gateway and the three services, two
+#      Keycloak instances, KEDA scaling notification-service (deploy/kind/keda-test.sh installs it).
+#   3. The invariant auditor on Kubernetes, the topics read in a broker pod as the `auditor` KafkaUser.
+#   4. The pod and node faults: keycloak-pod-lost, kafka-broker-lost, rollout-under-load,
+#      node-drained-during-rollout, keda-scale-up; each must end with the auditor passing and every booking settled
+#      (chaos.py's exit code). Their failed requests are reported, not asserted: on kind the stand-in databases are
+#      single pods on node-local volumes, which a drained node takes away, and the steady state reaches the gateway
+#      through a port-forward to one pod. On staging the done-when is asserted from the results.
+#   5. scripts/cloud_knee.py --target kind at 4 bookings a second for 30 s: the Job, its network policies, the summary
+#      read back from its log, the drain.
+#
+#   deploy/kind/experiments-test.sh     # needs kubectl, helm, python3; secrets/ as for up.sh
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+NS=freightflow
+OUT="${EXPERIMENTS_OUT:-$ROOT/experiments}"
+mkdir -p "$OUT"
+log() { printf '%s %s\n' "$(date -u +%H:%M:%S)" "$*"; }
+
+log "dry runs: every experiment, both sessions and the knee, as staging would run them"
+python3 "$ROOT/scripts/chaos.py" --target staging --dry-run all > "$OUT/dry-run-experiments.txt"
+python3 "$ROOT/scripts/cloud_session.py" session-1 --dry-run > "$OUT/dry-run-session-1.txt"
+python3 "$ROOT/scripts/cloud_session.py" session-2 --dry-run > "$OUT/dry-run-session-2.txt"
+python3 "$ROOT/scripts/cloud_knee.py" --target staging --dry-run > "$OUT/dry-run-knee.txt"
+for name in keda-scale-up rollout-under-load keycloak-pod-lost valkey-primary-lost kafka-broker-lost \
+    node-drained-during-rollout rds-failover zone-lost pitr-restore; do
+  grep -q "^== ${name} " "$OUT/dry-run-experiments.txt" || { log "FAIL the dry run has no ${name}"; exit 1; }
+done
+for session in 1 2; do
+  grep -q "^dry run: session-${session}, " "$OUT/dry-run-session-${session}.txt" \
+    || { log "FAIL session-${session}'s dry run did not finish"; exit 1; }
+done
+tail -n 1 "$OUT"/dry-run-*.txt
+
+export FREIGHTFLOW_TARGET=kubernetes
+log "two replicas of the gateway (its limits raised, as cloud_ops does) and the services, two Keycloak instances"
+helm upgrade api-gateway "$ROOT/deploy/charts/api-gateway" -n "$NS" --reuse-values --set replicas=2 \
+  --set env.RATE_LIMIT_BOOKING_RPS=500 --set env.RATE_LIMIT_BOOKING_BURST=1000 \
+  --set env.RATE_LIMIT_MONEY_RPS=500 --set env.RATE_LIMIT_MONEY_BURST=1000 --wait --timeout 10m > /dev/null
+kubectl -n "$NS" scale deployment banking-service logistics-service --replicas=2
+kubectl -n "$NS" patch keycloak keycloak --type merge -p '{"spec":{"instances":2}}'
+for deployment in api-gateway banking-service logistics-service; do
+  kubectl -n "$NS" rollout status "deployment/$deployment" --timeout=10m
+done
+kubectl -n "$NS" rollout status statefulset/keycloak --timeout=15m
+"$ROOT/deploy/kind/keda-test.sh"
+
+# The gateway through a port-forward that comes back when its pod goes (a drain, a rollout): the steady state and the
+# tokens use it.
+pkill -f "port-forward svc/api-gateway" 2> /dev/null || true
+( while true; do kubectl -n "$NS" port-forward svc/api-gateway 8080:8080 > /dev/null 2>&1; sleep 1; done ) &
+forward=$!
+trap 'kill "$forward" 2> /dev/null || true; pkill -f "port-forward svc/api-gateway" 2> /dev/null || true' EXIT
+for _ in $(seq 1 60); do curl -sk -o /dev/null https://127.0.0.1:8080 && break; sleep 1; done
+
+log "the auditor on Kubernetes, topics included"
+python3 "$ROOT/scripts/audit_invariants.py" --json "$OUT/invariants-before.json" | tee "$OUT/invariants-before.log"
+grep -q "records," "$OUT/invariants-before.log" || { log "FAIL the auditor read no topic"; exit 1; }
+
+failed=0
+for name in keycloak-pod-lost kafka-broker-lost rollout-under-load node-drained-during-rollout keda-scale-up; do
+  log "experiment ${name}"
+  if python3 "$ROOT/scripts/chaos.py" --target kind "$name" --json "$OUT/${name}.json" > "$OUT/${name}.log" 2>&1; then
+    log "ok   ${name}"
+  else
+    log "FAIL ${name}"; tail -n 30 "$OUT/${name}.log"; failed=1
+  fi
+done
+
+log "the knee's Job, one small rate"
+python3 "$ROOT/scripts/cloud_knee.py" --target kind --out "$OUT/knee" --rates 4 --duration 30s --payers 4 --cpu 250m \
+  --no-warmup > "$OUT/knee.log" 2>&1 || { log "FAIL the knee"; tail -n 30 "$OUT/knee.log"; failed=1; }
+[[ -s "$OUT/knee/knee-4.json" && -s "$OUT/knee/knee.md" ]] || { log "FAIL no knee summary"; failed=1; }
+
+python3 - "$OUT" <<'PY' > "$OUT/summary.md"
+import json, sys
+from pathlib import Path
+out = Path(sys.argv[1])
+print("## Section 5's experiments on kind\n")
+print("| Experiment | Fault | Bookings in the fault (ok of tried) | Recovered after (s) | In-cluster load failed | Audit |")
+print("| --- | --- | ---: | ---: | ---: | --- |")
+for path in sorted(out.glob("*.json")):
+    result = json.loads(path.read_text())
+    if "experiment" not in result:
+        continue
+    during = result["during_fault"]
+    load = result.get("measured", {}).get("load", {})
+    print(f"| {result['experiment']} | {result['fault'][:90]} | {during['succeeded']} of {during['attempts']} | "
+          f"{result['recovered_seconds_after_fault']} | {load.get('failed', '')} | "
+          f"{'passed' if result['invariants_hold'] else 'FAILED'} |")
+knee = out / "knee" / "knee.md"
+if knee.exists():
+    print("\n### The knee's Job at 4 bookings a second\n")
+    print(knee.read_text())
+PY
+cat "$OUT/summary.md"
+exit "$failed"
