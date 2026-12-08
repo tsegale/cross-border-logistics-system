@@ -1,4 +1,4 @@
-# Threat model (Phase 3; insider misuse and the broker added in Phase 4, telemetry in Phase 5, outside data in Phase 6; bounded inputs, the OWASP API Top 10, the supply chain, backups, load and faults in Phase 7)
+# Threat model (Phase 3; insider misuse and the broker added in Phase 4, telemetry in Phase 5, outside data in Phase 6; bounded inputs, the OWASP API Top 10, the supply chain, backups, load and faults in Phase 7; CI/CD and the cloud boundary in Phase 8)
 
 STRIDE per trust boundary. Every threat names the control that stops it and the test or check that proves the
 control works. "Residual" is what remains, and where it is addressed.
@@ -274,3 +274,32 @@ the 6 h expiry alert is the control. Production runs Keycloak and Redis replicat
 Residual: the plan role can read everything ReadOnlyAccess allows in the account, including resource metadata of
 other projects in it; the account is FreightFlow's alone. The plan's JSON (state values included) exists only on the
 runner, for the secret check, and is deleted after it.
+
+## 16. The cloud boundary at runtime (Phase 8)
+
+What changes when the stack runs on AWS: the account, the cluster's control plane, the load balancer and the backups
+become boundaries of their own. Inside the cluster the Phase 7 controls hold unchanged (mutual TLS from cert-manager's
+internal CA, ADR 0058; the same database roles, ADR 0048; the same NetworkPolicies).
+
+| STRIDE | Threat | Control | Proof |
+| --- | --- | --- | --- |
+| Spoofing | Someone on the internet calls the Kubernetes API | The endpoint is public, because CI's hosted runners have no fixed addresses to allow; every call needs an IAM identity listed in an EKS access entry (the apply role and the owner's SSO role), no `aws-auth` ConfigMap, no static token. Control plane api, audit and authenticator logs go to CloudWatch for 30 days | `infra/aws/modules/eks` (`access_config`, `enabled_cluster_log_types`); the reviewed Trivy exceptions AWS-0040 and AWS-0041 (ADR 0053) |
+| Elevation of privilege | A compromised pod takes the node's AWS role through the instance metadata service | IMDSv2 required with a hop limit of 1 on every node, managed and Karpenter's, so a pod's request never reaches IMDS; node roles carry only what the kubelet, the VPC CNI and ECR pulls need | `modules/eks` (`metadata_options`), `deploy/charts/freightflow-nodes` (`metadataOptions`) |
+| Elevation of privilege | A compromised service pod calls AWS | The four services and Keycloak have no AWS identity at all. Only three service accounts do, by EKS Pod Identity: External Secrets (read this environment's secrets, decrypt through Secrets Manager only), the load balancer controller (register the gateway's pods in one target group) and Karpenter (launch and end its nodes) | `aws_eks_pod_identity_association` in `modules/app-secrets`, `modules/edge-controllers`, `modules/eks` |
+| Information disclosure | A secret is read from git, an image, a Helm value or the state | Secrets live in Secrets Manager under the environment's KMS key; External Secrets writes them into Kubernetes Secrets the charts mount; generated ones never pass through the state (section 15); RDS's master password is RDS's own, mounted only by the bootstrap Job | ADR 0060; `check_plan_secrets.py`; `check_hardening.py` |
+| Tampering | An image that CI did not build and sign runs in the cluster | Kyverno refuses any FreightFlow image not referenced by digest or not signed keyless by `ci.yml` on main; `failurePolicy: Fail`, so a Kyverno outage refuses rather than admits | `deploy/kind/admission-test.sh` in CI, including the refusal of an image signed by another workflow (ADR 0061) |
+| Spoofing | A client forges `X-Forwarded-For` to take another caller's rate budget | The gateway trusts the header only from the public subnets' addresses (the ALB's), and then only the last entry, which the ALB appended | `ClientAddress` tests in the gateway (ADR 0057) |
+| Denial of service | A flood or known-bad inputs reach the gateway | AWS WAF before the ALB: IP reputation, the common rule set, known bad inputs, a rate rule per source (6,000 per 5 minutes, 300 for the webhook path), a source allow-list for carriers that publish theirs; the gateway's own limits behind it (ADR 0042) | `modules/edge`; CloudWatch alarm on blocked requests (ADR 0065) |
+| Information disclosure | Traffic between the ALB and the gateway, or to RDS and Valkey, is read inside the VPC | The ALB forwards over HTTPS to the gateway's pods; RDS requires TLS (`rds.force_ssl`) and clients verify its name (`verify-full`); Valkey takes TLS and an AUTH user only | `modules/edge`, `modules/rds`, `modules/valkey` |
+| Elevation of privilege | Something in the VPC other than the cluster reaches a database | RDS and Valkey sit in private subnets, with security groups that admit only the cluster's security group on 5432 and 6379; the ALB's group is the only one admitted to the gateway's ports | `aws_vpc_security_group_ingress_rule` in `modules/rds`, `modules/valkey`, `modules/edge` |
+| Repudiation | An action in the account cannot be traced | IAM Identity Center sessions per person, CI sessions named per pull request or run; EKS audit logs; WAF logs with `Authorization` and `Cookie` redacted | docs/deployment.md, before step 0; `modules/edge` |
+| Tampering | An attacker who owns the account deletes the backups before the data | AWS Backup vaults in eu-central-1 and eu-west-1 under Vault Lock in compliance mode: no one, root included, deletes a recovery point before its lifecycle ends; optionally a copy in a separate backup account, which survives this account's closure | ADR 0056; `modules/backup`; docs/deployment.md, step 7 |
+| Denial of service | Cost runs away (a compromised account mining, a scaling loop) | AWS Budgets mails the owner at percentages of the monthly budget; Karpenter's NodePool stops at 64 vCPU and 256 GiB in all; HPA and KEDA cap each service at six replicas | `modules/budget`; `deploy/charts/freightflow-nodes`; ADR 0063 |
+
+Residual:
+- The Kubernetes API is reachable from the internet, protected by IAM alone. A private endpoint would need CI on
+  self-hosted runners inside the VPC; that is the step to take before production holds real money.
+- An attacker with administrator rights in the account can stop new backups, read the secrets and delete the
+  running databases; the locked vaults bound the loss to the last continuous backup (point in time) or the last
+  daily copy (the region), not to nothing.
+- Until the backup account exists, closing the account deletes every vault 90 days later (ADR 0056).
