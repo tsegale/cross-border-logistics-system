@@ -17,21 +17,26 @@ owner; the services never read each other's databases.
     python scripts/after_restore.py banking
     python scripts/after_restore.py logistics --restored-to 2026-11-27T10:15:00Z
 
-Needs the stack and Docker; reads the topics inside the broker's container, as audit_invariants.py does.
+Needs the stack and Docker; reads the topics inside the broker's container, as audit_invariants.py does. On staging
+(FREIGHTFLOW_TARGET=remote, FREIGHTFLOW_CLUSTER=1, kubectl on the cluster) the statements run as each database's owner
+from a console pod (scripts/cluster.py), --host names the restored instance, the topics are read as the auditor and the
+groups reset as the service's own KafkaUser:
+
+    python scripts/after_restore.py banking --host freightflow-staging-banking-restored.xxxx.eu-central-1.rds.amazonaws.com
 """
 from __future__ import annotations
 
 import argparse
 import json
-import subprocess
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import audit_invariants  # noqa: E402
+import cluster  # noqa: E402
 
-REPOSITORY = Path(__file__).resolve().parent.parent
-COMPOSE = ["docker", "compose", "--project-directory", str(REPOSITORY)]
+# The restored database's address on staging (--host); the others are where aws.yaml says.
+HOSTS: dict[str, str] = {}
 TOPICS = {
     "notification": [],
     "banking": ["freightflow.account.v1", "freightflow.hold.v1", "freightflow.journal-entry.v1",
@@ -41,20 +46,18 @@ TOPICS = {
 
 
 def sql(database: str, statement: str) -> str:
-    result = subprocess.run([*COMPOSE, "exec", "-T", f"{database}-db", "sh", "-c",
-                             f'psql -U "$POSTGRES_USER" -d {database} -v ON_ERROR_STOP=1 -qtAX'],
-                            input=statement, capture_output=True, text=True, timeout=300)
-    if result.returncode != 0:
-        raise SystemExit(f"{database}: {result.stderr.strip()[-500:]}")
-    return result.stdout.strip()
+    try:
+        return cluster.sql(database, statement, host=HOSTS.get(database))
+    except RuntimeError as error:
+        raise SystemExit(f"{database}: {error}") from error
 
 
 def highest_sequences(topics: list[str]) -> dict[str, int]:
     highest: dict[str, int] = {}
     for topic in topics:
         lines = audit_invariants.kafka(
-            f"/opt/kafka/bin/kafka-console-consumer.sh --bootstrap-server kafka:29092 "
-            f"--consumer.config {audit_invariants.ADMIN_CLIENT} --topic {topic} --from-beginning "
+            f"/opt/kafka/bin/kafka-console-consumer.sh --bootstrap-server {{bootstrap}} "
+            f"--consumer.config {{config}} --group {{group}} --topic {topic} --from-beginning "
             f"--timeout-ms 15000 2> /dev/null || true").splitlines()
         for line in lines:
             try:
@@ -110,14 +113,15 @@ def reauthorise_lost_holds() -> tuple[int, list[str]]:
 
 
 def reset_offsets(service: str, restored_to: str) -> list[str]:
+    # As the service's own KafkaUser on Kubernetes: it may read its groups (infra/kafka/acls.conf); the auditor may not.
     groups = [group for group in audit_invariants.kafka(
-        f"/opt/kafka/bin/kafka-consumer-groups.sh --bootstrap-server kafka:29092 "
-        f"--command-config {audit_invariants.ADMIN_CLIENT} --list").split() if group.startswith(f"{service}-service")]
+        "/opt/kafka/bin/kafka-consumer-groups.sh --bootstrap-server {bootstrap} --command-config {config} --list",
+        user=service).split() if group.startswith(f"{service}-service")]
     for group in groups:
         audit_invariants.kafka(
-            f"/opt/kafka/bin/kafka-consumer-groups.sh --bootstrap-server kafka:29092 "
-            f"--command-config {audit_invariants.ADMIN_CLIENT} --group {group} --reset-offsets --all-topics "
-            f"--to-datetime {restored_to.replace('Z', '').split('.')[0]}.000 --execute")
+            f"/opt/kafka/bin/kafka-consumer-groups.sh --bootstrap-server {{bootstrap}} "
+            f"--command-config {{config}} --group {group} --reset-offsets --all-topics "
+            f"--to-datetime {restored_to.replace('Z', '').split('.')[0]}.000 --execute", user=service)
     return groups
 
 
@@ -126,8 +130,11 @@ def main() -> None:
     parser.add_argument("service", choices=sorted(TOPICS))
     parser.add_argument("--restored-to", help="logistics, notification: the restore point, UTC, e.g. "
                                               "2026-11-27T10:15:00Z; resets the service's consumer groups to it")
+    parser.add_argument("--host", help="staging: the restored instance's address, for the service's own database")
     parser.add_argument("--json", help="write what was done here")
     args = parser.parse_args()
+    if args.host:
+        HOSTS[args.service] = args.host
     done = {"service": args.service, "sequences_moved": realign_sequences(args.service)}
     print(f"{args.service}: {done['sequences_moved']} aggregates' sequences moved past their topics")
     if args.service == "banking":
