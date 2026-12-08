@@ -25,3 +25,11 @@ profile.
 | [service-down](service-down.md) | ServiceDown, GatewayUpstreamErrors |
 | [certificate-not-renewed](certificate-not-renewed.md) | CertificateNotRenewed |
 | [container-memory](container-memory.md) | ContainerMemoryNearLimit |
+
+Not tied to an alert:
+
+| Runbook | When |
+| --- | --- |
+| [restore](restore.md) | a database restored to an earlier point (the laptop's stack) |
+| [cloud-alarms](cloud-alarms.md) | an AWS alarm on staging |
+| [region-loss](region-loss.md) | eu-central-1 lost: what is in eu-west-1, the RPO and RTO it gives, the steps |
