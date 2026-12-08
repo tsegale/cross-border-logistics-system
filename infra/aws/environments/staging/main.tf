@@ -9,6 +9,8 @@ locals {
     owner       = var.owner
     managed-by  = "opentofu"
   }
+  # GitHub passes an unset variable as an empty string: no backup account either way.
+  backup_account_vault_arn = var.backup_account_vault_arn == "" ? null : var.backup_account_vault_arn
 }
 
 module "kms" {
@@ -16,7 +18,7 @@ module "kms" {
   name   = local.environment
   region = var.region
   # The backup account's id, from its vault's ARN: it copies recovery points this key encrypts (ADR 0056).
-  shared_with_account_ids = var.backup_account_vault_arn == null ? [] : [split(":", var.backup_account_vault_arn)[4]]
+  shared_with_account_ids = local.backup_account_vault_arn == null ? [] : [split(":", local.backup_account_vault_arn)[4]]
 }
 
 module "kms_backup_region" {
@@ -101,7 +103,7 @@ module "backup" {
   # and its vault with it (docs/deployment.md, step 8). Jobs retaining less than min_retention_days fail.
   min_retention_days       = 7
   max_retention_days       = 35
-  backup_account_vault_arn = var.backup_account_vault_arn
+  backup_account_vault_arn = local.backup_account_vault_arn
 }
 
 module "edge" {

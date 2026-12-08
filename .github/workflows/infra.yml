@@ -148,6 +148,8 @@ jobs:
       TF_VAR_owner: ${{ vars.TF_VAR_OWNER }}
       TF_VAR_monthly_budget_usd: ${{ vars.TF_VAR_MONTHLY_BUDGET_USD }}
       TF_VAR_cluster_admin_arns: ${{ vars.TF_VAR_CLUSTER_ADMIN_ARNS }}
+      # Empty until the backup account exists (ADR 0056, docs/deployment.md step 7).
+      TF_VAR_backup_account_vault_arn: ${{ vars.TF_VAR_BACKUP_ACCOUNT_VAULT_ARN }}
       # A person's address: a secret, never a variable or a file in git.
       TF_VAR_budget_emails: ${{ secrets.TF_VAR_BUDGET_EMAILS }}
     steps:
@@ -163,7 +165,7 @@ jobs:
         run: |
           docker run --rm -v "$PWD:/w" -w /w/infra/aws/environments/staging \
             -e AWS_ACCESS_KEY_ID -e AWS_SECRET_ACCESS_KEY -e AWS_SESSION_TOKEN -e AWS_REGION \
-            -e TF_VAR_owner -e TF_VAR_monthly_budget_usd -e TF_VAR_cluster_admin_arns -e TF_VAR_budget_emails \
+            -e TF_VAR_owner -e TF_VAR_monthly_budget_usd -e TF_VAR_cluster_admin_arns -e TF_VAR_backup_account_vault_arn -e TF_VAR_budget_emails \
             -e TF_IN_AUTOMATION=1 --entrypoint sh "$TOFU_IMAGE" -c "
               tofu init -input=false -lockfile=readonly -backend-config=bucket=$BUCKET -backend-config=region=eu-central-1 > /dev/null &&
               tofu plan -input=false -no-color -lock-timeout=5m -out=staging.tfplan > /w/plan.txt; status=\$?;
@@ -211,6 +213,8 @@ jobs:
       TF_VAR_owner: ${{ vars.TF_VAR_OWNER }}
       TF_VAR_monthly_budget_usd: ${{ vars.TF_VAR_MONTHLY_BUDGET_USD }}
       TF_VAR_cluster_admin_arns: ${{ vars.TF_VAR_CLUSTER_ADMIN_ARNS }}
+      # Empty until the backup account exists (ADR 0056, docs/deployment.md step 7).
+      TF_VAR_backup_account_vault_arn: ${{ vars.TF_VAR_BACKUP_ACCOUNT_VAULT_ARN }}
       TF_VAR_budget_emails: ${{ secrets.TF_VAR_BUDGET_EMAILS }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -225,7 +229,7 @@ jobs:
         run: |
           docker run --rm -v "$PWD:/w" -w /w/infra/aws/environments/staging \
             -e AWS_ACCESS_KEY_ID -e AWS_SECRET_ACCESS_KEY -e AWS_SESSION_TOKEN -e AWS_REGION \
-            -e TF_VAR_owner -e TF_VAR_monthly_budget_usd -e TF_VAR_cluster_admin_arns -e TF_VAR_budget_emails \
+            -e TF_VAR_owner -e TF_VAR_monthly_budget_usd -e TF_VAR_cluster_admin_arns -e TF_VAR_backup_account_vault_arn -e TF_VAR_budget_emails \
             -e TF_IN_AUTOMATION=1 --entrypoint sh "$TOFU_IMAGE" -c "
               set -e
               tofu init -input=false -lockfile=readonly -backend-config=bucket=$BUCKET -backend-config=region=eu-central-1 > /dev/null
