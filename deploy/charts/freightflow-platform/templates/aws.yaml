@@ -12,8 +12,9 @@ data:
   ca.pem: |
     {{- .Files.Get (printf "files/rds-ca/%s-bundle.pem" .Values.aws.region) | required (printf "no RDS bundle for %s in files/rds-ca" .Values.aws.region) | nindent 4 }}
 ---
-# Kafka's volumes (ADR 0054): gp3, encrypted with the environment's key, created in the zone of the pod that claims
-# them, and kept when a claim is deleted, so a broker's log outlives a mistaken delete.
+# Every volume's class (Kafka's, ADR 0054; Prometheus', Loki's and Tempo's, ADR 0065): gp3, encrypted with the
+# environment's key, created in the zone of the pod that claims it, and kept when a claim is deleted, so a broker's log
+# outlives a mistaken delete; the teardown deletes them (scripts/staging_teardown.sh).
 apiVersion: storage.k8s.io/v1
 kind: StorageClass
 metadata:
@@ -26,4 +27,8 @@ parameters:
   type: gp3
   encrypted: "true"
   kmsKeyId: {{ required "aws.kmsKeyArn" .Values.aws.kmsKeyArn | quote }}
+  # Tagged like everything else of the environment, so the teardown's leftover check finds a volume a claim left
+  # behind (scripts/staging_leftovers.py, ADR 0066).
+  tagSpecification_1: {{ printf "environment=%s" (.Values.aws.environment | default "staging") | quote }}
+  tagSpecification_2: "service=freightflow"
 {{- end }}
