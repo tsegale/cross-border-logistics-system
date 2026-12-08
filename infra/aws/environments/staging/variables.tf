@@ -82,7 +82,11 @@ variable "budget_emails" {
 }
 
 variable "backup_account_vault_arn" {
-  description = "A locked vault in a separate backup account (ADR 0056); null until that account exists."
+  description = "A locked vault in a separate backup account (ADR 0056); null or empty until that account exists."
   type        = string
   default     = null
+  validation {
+    condition     = var.backup_account_vault_arn == null || var.backup_account_vault_arn == "" || can(regex("^arn:aws:backup:[a-z0-9-]+:[0-9]{12}:backup-vault:.+$", var.backup_account_vault_arn))
+    error_message = "A backup vault's ARN, arn:aws:backup:<region>:<account>:backup-vault:<name>."
+  }
 }
