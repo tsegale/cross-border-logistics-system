@@ -9,11 +9,13 @@
 #   3. The platform (Kafka) and observability applications, which own every volume claim.
 #   4. The nodes: deleting the NodePool and EC2NodeClass makes Karpenter drain and terminate its instances and remove
 #      its instance profile, while it still runs on the system nodes. Waits until no Karpenter instance is left.
-#   5. tofu destroy, which must leave the state empty. What outlives a session (the zone, the certificate, the keys,
+#   5. What section 5's experiments made in OpenTofu's VPC: the restore drill's instance, a zone experiment's network
+#      ACL left behind.
+#   6. tofu destroy, which must leave the state empty. What outlives a session (the zone, the certificate, the keys,
 #      the locked vaults, the secrets filled by hand) is infra/aws/standing's and untouched.
-#   6. What OpenTofu never knew: the volumes the claims left (StorageClass Retain, tagged environment=staging) and the
+#   7. What OpenTofu never knew: the volumes the claims left (StorageClass Retain, tagged environment=staging) and the
 #      control plane's log group should EKS have recreated it.
-#   7. The leftover check (scripts/staging_leftovers.py) against the table of expected leftovers.
+#   8. The leftover check (scripts/staging_leftovers.py) against the table of expected leftovers.
 #
 # Each phase is timed into $OUT/teardown.md (docs/benchmarks/cloud-up-down.md). Safe to run again after a failure, and
 # on an environment that is already down: each step skips what is not there.
@@ -66,6 +68,10 @@ if cluster_exists; then
   done
 
   phase "Services removed, the gateway deregistered"
+  # A session's own pods first (the database consoles, the load generator: scripts/cluster.py, cloud_knee.py), which no
+  # application owns.
+  kubectl -n freightflow delete pods,jobs,secrets,configmaps,networkpolicies \
+    -l 'freightflow.dev/purpose in (session-console,load-generator)' --ignore-not-found --wait=false > /dev/null 2>&1 || true
   delete_apps "${SERVICES[@]}"
   wait_empty "TargetGroupBindings" 600 kubectl get targetgroupbindings.elbv2.k8s.aws -A -o name
   if [[ "$target_group" == arn:* ]]; then
@@ -85,6 +91,33 @@ if cluster_exists; then
 else
   log "no cluster $CLUSTER: skipping the Kubernetes steps"
 fi
+
+# Section 5's experiments make two things OpenTofu never knows, both inside its VPC, so they go before its destroy: the
+# restore drill's instance (scripts/chaos_cloud.py pitr-restore) and, should a zone experiment have died before its own
+# cleanup, its deny-all network ACL (tag purpose=chaos), whose subnets go back to the VPC's default ACL first.
+phase "What the experiments made"
+for restored in $(aws rds describe-db-instances --region "$REGION" \
+    --query "DBInstances[?starts_with(DBInstanceIdentifier, '${CLUSTER}-') && ends_with(DBInstanceIdentifier, '-restored')].DBInstanceIdentifier" \
+    --output text); do
+  log "deleting the restore drill's instance $restored"
+  aws rds delete-db-instance --region "$REGION" --db-instance-identifier "$restored" --skip-final-snapshot \
+    --delete-automated-backups > /dev/null 2>&1 || true
+  aws rds wait db-instance-deleted --region "$REGION" --db-instance-identifier "$restored"
+done
+for acl in $(aws ec2 describe-network-acls --region "$REGION" \
+    --filters "Name=tag:purpose,Values=chaos" "Name=tag:environment,Values=${ENVIRONMENT}" \
+    --query 'NetworkAcls[].NetworkAclId' --output text); do
+  vpc="$(aws ec2 describe-network-acls --region "$REGION" --network-acl-ids "$acl" --query 'NetworkAcls[0].VpcId' --output text)"
+  default="$(aws ec2 describe-network-acls --region "$REGION" --filters "Name=vpc-id,Values=$vpc" "Name=default,Values=true" \
+    --query 'NetworkAcls[0].NetworkAclId' --output text)"
+  for association in $(aws ec2 describe-network-acls --region "$REGION" --network-acl-ids "$acl" \
+      --query 'NetworkAcls[0].Associations[].NetworkAclAssociationId' --output text); do
+    aws ec2 replace-network-acl-association --region "$REGION" --association-id "$association" \
+      --network-acl-id "$default" > /dev/null
+  done
+  log "deleting the zone experiment's network ACL $acl"
+  aws ec2 delete-network-acl --region "$REGION" --network-acl-id "$acl"
+done
 
 phase "tofu destroy"
 set +e
