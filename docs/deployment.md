@@ -12,14 +12,42 @@ the alerts topic, the budget) is a standing root applied once. A session is then
 Steps 1 and 2 are run once by the owner with their own short-lived credentials (IAM Identity Center). No credential,
 password or key is ever typed into a file in this repository, a shell history or a chat.
 
+## The week of the sessions: a checklist
+
+Section 5 runs both sessions in one week (docs/chaos/cloud-sessions.md). Nothing in AWS exists before that week, and
+everything is done in this order, each line ticked before the next:
+
+- [ ] **Upgrade the account to the paid plan** (AWS Settings, "Upgrade plan"). A new account starts on the free plan,
+      which leaves out some services and cannot join an organization ([choosing a plan](https://docs.aws.amazon.com/awsaccountbilling/latest/aboutv2/free-tier-plans.html),
+      [upgrading](https://docs.aws.amazon.com/accounts/latest/reference/upgrade-account.html), checked 2026-12-09).
+      Remaining credits carry over to the bills.
+- [ ] **Turn on advanced features** (AWS Settings, Projects, "Explore advanced features"). It makes the account the
+      management account of an AWS Organization, which IAM Identity Center's organization instance needs; it cannot be
+      undone, and needs the paid plan first ([activate advanced features](https://docs.aws.amazon.com/accounts/latest/reference/activate-advanced-features.html),
+      checked 2026-12-09).
+- [ ] **A budget, by hand, before anything else**: Billing and Cost Management, Budgets, a monthly cost budget of
+      100 USD with email alerts at 50, 80 and 100 % of actual cost and 100 % of forecast. It guards the days before the
+      standing root's budget and its spending stop exist (step 2), which come later in this list.
+- [ ] **Cost Anomaly Detection**: a monitor of AWS services and an alert subscription by email, immediate or daily.
+      It flags a cost pattern the budget's thresholds would only see once spent.
+- [ ] "Before anything: the account, by hand" below (Identity Center, billing access, the domain, the addresses).
+- [ ] **Step 1**: state and CI roles, then the GitHub variables and environments.
+- [ ] **Step 2**: the standing root (billable, about 3.70 USD a month), the NS records at name.com, the three secrets,
+      the alerts subscription confirmed.
+- [ ] `python scripts/cloud_session.py session-1 --dry-run` and `session-2 --dry-run` on main, then **session 1**
+      (`python scripts/cloud_session.py session-1`), its leftover check passed.
+- [ ] **Session 2**, with `--rerun` for anything that failed in session 1; its leftover check passed.
+- [ ] The day after each: Cost Explorer's figure for the day in docs/benchmarks/cloud-cost.md; the session's results
+      into docs/chaos/ and docs/benchmarks/cloud-up-down.md.
+
 ## Before anything: the account, by hand
 
 Only the owner can do these; none of them costs anything.
 
 1. **The account.** Create it with an address only you read. Give the root user a strong password and MFA (a passkey
    or a hardware key), create no access keys for it, and keep it for the few tasks only root may do.
-2. **AWS Organizations**: turn it on from this account, which becomes the management account. IAM Identity Center's
-   organization instance needs it, and so does the optional backup account (step 7).
+2. **AWS Organizations**: the checklist's "advanced features" makes this account the management account of one.
+   IAM Identity Center's organization instance needs it, and so does the optional backup account (step 7).
 3. **IAM Identity Center** in eu-central-1: a user for yourself with MFA required, a permission set with
    `AdministratorAccess` and a session of at most 4 hours, assigned to this account. Then on your machine
    `aws configure sso` and `aws sso login`; every command below runs with that profile.
@@ -157,7 +185,12 @@ in the `argocd-initial-admin-secret` Secret: read it with kubectl, do not copy i
 ## 5. Section 5's sessions
 
 The order of experiments, the time and money each session may take, and what each produces:
-docs/chaos/cloud-sessions.md.
+docs/chaos/cloud-sessions.md. `scripts/cloud_session.py session-1` (then `session-2`) runs a whole session from the
+owner's machine on a clean main: the bring-up and teardown workflows (approved in GitHub), the backups, every experiment
+and the knee, with results in `session-out/<session>/` (gitignored). It needs gh, aws, kubectl and git, and the
+owner's credentials with an access entry on the cluster (`TF_VAR_CLUSTER_ADMIN_ARNS`). What it starts outside OpenTofu
+(the restore drill's instance, a zone experiment's network ACL, its console and load-generator pods) the teardown
+removes before `tofu destroy` (step 8).
 
 ## 6. The spending stop
 
@@ -190,7 +223,8 @@ nodes and the claims' volumes are not in OpenTofu's state, and the gateway's pod
 by the AWS Load Balancer Controller:
 
 1. Argo CD stops syncing every Application, so nothing deleted comes back.
-2. The services' applications (the gateway, the three services, Keycloak, the database bootstrap). The controller,
+2. A session's own pods (the database consoles and the load generator, section 5), then the services' applications
+   (the gateway, the three services, Keycloak, the database bootstrap). The controller,
    still running, deregisters the gateway's pods and removes its TargetGroupBinding; the script waits until the binding
    is gone and the target group has no target. The load balancer, its target group and its security groups are
    OpenTofu's (ADR 0057); no controller made a DNS record.
@@ -198,16 +232,19 @@ by the AWS Load Balancer Controller:
 4. The nodes: PodDisruptionBudgets are removed, then the NodePool and EC2NodeClass, and Karpenter drains and
    terminates its instances and removes its instance profile while it still runs on the system nodes. The script
    waits until none of its instances is left.
-5. `tofu destroy`, which must leave staging's state empty.
-6. What OpenTofu never knew: the volumes the claims left (`reclaimPolicy: Retain`, tagged `environment=staging`), and
+5. What section 5's experiments made inside OpenTofu's VPC: the restore drill's instance
+   (`freightflow-staging-<db>-restored`, deleted without a final snapshot) and, if a zone experiment died before its
+   own cleanup, its deny-all network ACL (tag `purpose=chaos`), its subnets given back to the VPC's default ACL first.
+6. `tofu destroy`, which must leave staging's state empty.
+7. What OpenTofu never knew: the volumes the claims left (`reclaimPolicy: Retain`, tagged `environment=staging`), and
    `/aws/eks/freightflow-staging/cluster` if EKS recreated it from logs in flight.
-7. The leftover check (`scripts/staging_leftovers.py`): everything tagged `environment=staging`, and every EC2
+8. The leftover check (`scripts/staging_leftovers.py`): everything tagged `environment=staging`, and every EC2
    instance, volume, network interface, load balancer and log group, tagged or not, in eu-central-1 and eu-west-1.
    It fails on anything not in this table:
 
 | Expected leftover | Why | Until |
 | --- | --- | --- |
-| Recovery points tagged for staging, in the locked vaults | Vault Lock, compliance mode: nobody, root included, deletes one before its lifecycle ends (ADR 0056) | 7 days (continuous), 14 (snapshot copies) |
+| Recovery points tagged for staging, in the locked vaults | Vault Lock, compliance mode: nobody, root included, deletes one before its lifecycle ends (ADR 0056) | 7 days (continuous, and a session's on-demand snapshots and their copies), 14 (scheduled snapshot copies) |
 | RDS automated backups replicated to eu-west-1 | replication keeps them for their retention | 7 days |
 | A secret scheduled for deletion | deleted asynchronously | minutes |
 | A KMS key pending deletion | none of staging's own; listed only if one is ever scheduled | 30 days; not billed meanwhile |
