@@ -100,6 +100,14 @@ export default function (data) {
   }
 }
 
+// SUMMARY_FILE=- prints the summary between markers on stdout: in a Kubernetes Job (scripts/cloud_knee.py) the log is
+// the only thing that leaves the pod.
+const SUMMARY_BEGIN = '--- k6 summary begin ---';
+const SUMMARY_END = '--- k6 summary end ---';
+
 export function handleSummary(data) {
+  if (SUMMARY_FILE === '-') {
+    return { stdout: ['', SUMMARY_BEGIN, JSON.stringify(data), SUMMARY_END, ''].join('\n') };
+  }
   return SUMMARY_FILE ? { [SUMMARY_FILE]: JSON.stringify(data, null, 2) } : {};
 }
