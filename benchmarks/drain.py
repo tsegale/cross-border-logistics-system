@@ -6,19 +6,20 @@ Past the knee the gateway accepts bookings faster than payments and events keep 
 
     python benchmarks/drain.py --json drain.json [--timeout 1800]
 
-Needs the default stack and Docker. Exits 1 if the stack has not drained by the timeout.
+Needs the default stack and Docker, or FREIGHTFLOW_TARGET for kind or staging (scripts/cluster.py). Exits 1 if the
+stack has not drained by the timeout.
 """
 from __future__ import annotations
 
 import argparse
 import json
-import subprocess
 import sys
 import time
 from pathlib import Path
 
-REPOSITORY = Path(__file__).resolve().parent.parent
-COMPOSE = ["docker", "compose", "--project-directory", str(REPOSITORY)]
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
+import cluster  # noqa: E402
+
 QUERIES = {
     "awaiting_payment": ("logistics", "SELECT count(*) FROM shipments WHERE status = 'AWAITING_PAYMENT'"),
     "logistics_outbox": ("logistics", "SELECT count(*) FROM event_outbox WHERE published_at IS NULL"),
@@ -27,12 +28,7 @@ QUERIES = {
 
 
 def count(database: str, statement: str) -> int:
-    result = subprocess.run([*COMPOSE, "exec", "-T", f"{database}-db", "sh", "-c",
-                             f'psql -U "$POSTGRES_USER" -d {database} -v ON_ERROR_STOP=1 -qtAXc "{statement}"'],
-                            capture_output=True, text=True, timeout=60)
-    if result.returncode != 0:
-        raise RuntimeError(f"{database}: {(result.stderr + result.stdout).strip()[-300:]}")
-    return int(result.stdout.strip())
+    return cluster.count(database, statement)
 
 
 def main() -> None:

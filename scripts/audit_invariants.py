@@ -6,14 +6,15 @@
    currency, in count and in amount, the holds banking captured. Captures still in flight settle within seconds, so a
    difference is checked again a few times before it counts.
 3. Every event published once and in order: each topic is read from the beginning, inside the broker's container as
-   its admin. Per aggregate, the first copy of each sequence must come in order without a gap. A second copy of an
+   its admin (on Kubernetes in a broker pod as the read-only `auditor` KafkaUser, scripts/cluster.py). Per aggregate, the first copy of each sequence must come in order without a gap. A second copy of an
    eventId is a redelivery, which consumers drop (processed_events, ADR 0026), and is reported. Two different
    eventIds with one sequence break the rule.
 
     python scripts/audit_invariants.py              # exit 1 if anything is broken
     python scripts/audit_invariants.py --json out.json
 
-Needs the default stack and Docker; nothing on the host beyond Python.
+Needs the default stack and Docker; nothing on the host beyond Python. FREIGHTFLOW_TARGET=kubernetes (kind) or remote
+(staging through its edge; the topics too with FREIGHTFLOW_CLUSTER=1 and kubectl on the cluster): scripts/cluster.py.
 """
 from __future__ import annotations
 
@@ -21,7 +22,6 @@ import argparse
 import json
 import os
 import re
-import subprocess
 import sys
 import time
 import urllib.request
@@ -29,18 +29,14 @@ from decimal import Decimal
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import cluster  # noqa: E402
 from internal_ca import ssl_context  # noqa: E402
 from keycloak_token import PEOPLE, read_env_file, user_token  # noqa: E402
 
 REPOSITORY = Path(__file__).resolve().parent.parent
 GATEWAY = os.environ.get("GATEWAY_URL", "https://127.0.0.1:8080")
-COMPOSE = ["docker", "compose", "--project-directory", str(REPOSITORY)]
 AUDITS = {"banking": "/api/v1/ledger/invariants", "logistics": "/api/v1/logistics/invariants"}
 TOPIC = re.compile(r"^freightflow\.[a-z-]+\.v[0-9]+$")
-ADMIN_CLIENT = "/tmp/kafka-tls/admin.properties"
-# A tools JVM inside the broker's memory limit (ADR 0029): a small heap, no JIT tiers it does not need.
-# 96m: a soak's 90,000-record topic outran 64m; more would crowd the broker inside its 640m (ADR 0029).
-TOOL_ENV = 'KAFKA_HEAP_OPTS=-Xmx96m KAFKA_JVM_PERFORMANCE_OPTS="-XX:+UseSerialGC"'
 
 
 def audit(path: str, token: str) -> dict:
@@ -54,34 +50,35 @@ def captures(report: dict) -> dict[str, tuple[int, Decimal]]:
             for currency, total in (report.get("captures") or {}).items()}
 
 
-def kafka(command: str) -> str:
-    result = subprocess.run([*COMPOSE, "exec", "-T", "kafka", "bash", "-c", f"{TOOL_ENV} {command}"],
-                            capture_output=True, text=True, timeout=1800)
-    if result.returncode != 0:
-        raise SystemExit(f"kafka: {command.split()[0]} failed: {result.stderr.strip()[-400:]}")
-    return result.stdout
+def kafka(command: str, user: str = "auditor") -> str:
+    """A Kafka tool inside the broker (cluster.kafka): {bootstrap}, {config} and {group} are filled in for the target.
+    The tools JVM runs in a small heap beside the broker (ADR 0029: 96m, a soak's 90,000-record topic outran 64m)."""
+    try:
+        return cluster.kafka(command, user=user)
+    except RuntimeError as error:
+        raise SystemExit(f"kafka: {command.split()[0]} failed: {error}") from error
 
 
 def offsets(topic: str, time_spec: int) -> int:
     """The sum over the topic's partitions of the latest (-1) or earliest (-2) offset."""
-    out = kafka(f"/opt/kafka/bin/kafka-get-offsets.sh --bootstrap-server kafka:29092 --command-config {ADMIN_CLIENT} "
+    out = kafka(f"/opt/kafka/bin/kafka-get-offsets.sh --bootstrap-server {{bootstrap}} --command-config {{config}} "
                 f"--topic {topic} --time {time_spec}")
     return sum(int(line.rsplit(":", 1)[1]) for line in out.split() if line.count(":") >= 2)
 
 
 def topics_in_order() -> tuple[dict[str, list[str]], dict[str, int]]:
     """Per topic, what breaks the order rule, and how many redeliveries there were."""
-    names = [name for name in kafka(f"/opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:29092 "
-                                    f"--command-config {ADMIN_CLIENT} --list").split() if TOPIC.match(name)]
+    names = [name for name in kafka("/opt/kafka/bin/kafka-topics.sh --bootstrap-server {bootstrap} "
+                                    "--command-config {config} --list").split() if TOPIC.match(name)]
     broken: dict[str, list[str]] = {}
     redelivered: dict[str, int] = {}
     for topic in sorted(names):
         # Up to the offsets at the start of the audit: a stack still publishing never leaves a topic idle, so
         # reading until it is idle may never end.
         held = offsets(topic, -1) - offsets(topic, -2)
-        lines = kafka(f"/opt/kafka/bin/kafka-console-consumer.sh --bootstrap-server kafka:29092 "
-                      f"--consumer.config {ADMIN_CLIENT} --topic {topic} --from-beginning --timeout-ms 15000 "
-                      f"--max-messages {held} 2> /dev/null || true").splitlines() if held else []
+        lines = kafka(f"/opt/kafka/bin/kafka-console-consumer.sh --bootstrap-server {{bootstrap}} "
+                      f"--consumer.config {{config}} --group {{group}} --topic {topic} --from-beginning "
+                      f"--timeout-ms 15000 --max-messages {held} 2> /dev/null || true").splitlines() if held else []
         seen: dict[str, dict[int, str]] = {}
         last: dict[str, int] = {}
         problems: list[str] = []
@@ -150,9 +147,9 @@ def main() -> None:
         failed |= not same
 
     print("topics, per aggregate:")
-    if os.environ.get("FREIGHTFLOW_TARGET") == "remote":
+    if not (cluster.TARGET == "compose" or cluster.has_cluster()):
         # From outside the cluster there is no broker to read (staging's Kafka is internal): the services' audits and
-        # the capture totals above still run; the topic order is checked on compose, on kind and in section 5's drills.
+        # the capture totals above still run; the session runner reads the topics too (FREIGHTFLOW_CLUSTER=1).
         print("  skipped: no broker access through the public edge")
         broken, redelivered = {}, {}
     else:
