@@ -5,8 +5,12 @@
 #                    ephemeral resources and written through write-only arguments (OpenTofu 1.11+, ADR 0064): they
 #                    reach Secrets Manager and never the state or a plan. password_version rotates them all: raise it
 #                    and the next apply writes new values.
-#   filled by hand   credentials an outside party issues: Amazon SES's SMTP login and the carrier's DCSA secret. Only the
-#                    secret is made here; its value is put by the operator (docs/deployment.md), never in this state.
+#   filled by hand   credentials an outside party issues: Amazon SES's SMTP login, the carrier's DCSA secret, the alert
+#                    address. They are infra/aws/standing's, filled once, and outlive every session (ADR 0066); this
+#                    module only lets External Secrets read them.
+#
+# Staging is built and destroyed in a day: a generated secret is deleted without a recovery window, so the next session
+# can create its name again, with new passwords for the new databases.
 
 locals {
   prefix = "freightflow/${var.environment}"
@@ -38,9 +42,10 @@ ephemeral "random_password" "realm" {
 # One secret per database: the owner's login (the migrate Job and the bootstrap Job) and the runtime role's password
 # (the service, and the owner's afterMigrate.sql, which sets it).
 resource "aws_secretsmanager_secret" "database" {
-  for_each   = setunion(var.databases, ["keycloak"])
-  name       = "${local.prefix}/db/${each.key}"
-  kms_key_id = var.kms_key_arn
+  for_each                = setunion(var.databases, ["keycloak"])
+  name                    = "${local.prefix}/db/${each.key}"
+  kms_key_id              = var.kms_key_arn
+  recovery_window_in_days = var.recovery_window_days
 }
 
 resource "aws_secretsmanager_secret_version" "database" {
@@ -54,8 +59,9 @@ resource "aws_secretsmanager_secret_version" "database" {
 }
 
 resource "aws_secretsmanager_secret" "monitoring" {
-  name       = "${local.prefix}/db/monitoring"
-  kms_key_id = var.kms_key_arn
+  name                    = "${local.prefix}/db/monitoring"
+  kms_key_id              = var.kms_key_arn
+  recovery_window_in_days = var.recovery_window_days
 }
 
 resource "aws_secretsmanager_secret_version" "monitoring" {
@@ -65,32 +71,15 @@ resource "aws_secretsmanager_secret_version" "monitoring" {
 }
 
 resource "aws_secretsmanager_secret" "realm" {
-  name       = "${local.prefix}/keycloak/realm"
-  kms_key_id = var.kms_key_arn
+  name                    = "${local.prefix}/keycloak/realm"
+  kms_key_id              = var.kms_key_arn
+  recovery_window_in_days = var.recovery_window_days
 }
 
 resource "aws_secretsmanager_secret_version" "realm" {
   secret_id                = aws_secretsmanager_secret.realm.id
   secret_string_wo         = jsonencode({ for key, password in ephemeral.random_password.realm : key => password.result })
   secret_string_wo_version = var.password_version
-}
-
-# Filled by hand: {"username": "...", "password": "..."}, SES's SMTP credentials for the environment's identity.
-resource "aws_secretsmanager_secret" "smtp" {
-  name       = "${local.prefix}/smtp"
-  kms_key_id = var.kms_key_arn
-}
-
-# Filled by hand: {"to": "..."}, where Alertmanager sends alerts (ADR 0065): a person's address, so never in git.
-resource "aws_secretsmanager_secret" "alerting" {
-  name       = "${local.prefix}/alerting"
-  kms_key_id = var.kms_key_arn
-}
-
-# Filled by hand: {"secret": "..."}, the Notification-Signature key agreed with the carrier (ADR 0037).
-resource "aws_secretsmanager_secret" "dcsa_carrier" {
-  name       = "${local.prefix}/dcsa/carrier-kalahari-freight"
-  kms_key_id = var.kms_key_arn
 }
 
 # --- External Secrets' identity: read these secrets and nothing else (EKS Pod Identity) -----------------------------
@@ -116,16 +105,15 @@ data "aws_iam_policy_document" "external_secrets" {
     actions = ["secretsmanager:GetSecretValue", "secretsmanager:DescribeSecret"]
     resources = concat(
       [for secret in concat(values(aws_secretsmanager_secret.database), [
-        aws_secretsmanager_secret.monitoring, aws_secretsmanager_secret.realm, aws_secretsmanager_secret.smtp,
-        aws_secretsmanager_secret.dcsa_carrier, aws_secretsmanager_secret.alerting,
+        aws_secretsmanager_secret.monitoring, aws_secretsmanager_secret.realm,
       ]) : secret.arn],
       var.readable_secret_arns,
     )
   }
   statement {
-    sid       = "DecryptThemWithTheEnvironmentsKey"
+    sid       = "DecryptThemWithTheirKeys"
     actions   = ["kms:Decrypt"]
-    resources = [var.kms_key_arn]
+    resources = concat([var.kms_key_arn], var.readable_key_arns)
     condition {
       test     = "StringEquals"
       variable = "kms:ViaService"

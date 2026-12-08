@@ -7,15 +7,9 @@ variable "region" {
   type = string
 }
 
-variable "kms_key_arn" {
-  description = "The environment's key, which encrypts the alerts topic."
+variable "alerts_topic_arn" {
+  description = "infra/aws/standing's alerts topic."
   type        = string
-}
-
-variable "emails" {
-  description = "Where alarms are mailed: the owner's on-call address (a secret in CI, never in git)."
-  type        = list(string)
-  sensitive   = true
 }
 
 variable "databases" {

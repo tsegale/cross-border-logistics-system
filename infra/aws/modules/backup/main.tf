@@ -1,46 +1,19 @@
 # Backups an attacker who owns the account cannot erase (ADR 0056): AWS Backup takes continuous backups of every RDS
-# instance (point-in-time, in this region) and a daily snapshot copied to a vault in the backup region, both vaults
-# under Vault Lock in compliance mode. Optionally a further copy to a vault in a separate backup account, which is
-# the only copy that survives the account itself being closed.
+# instance (point-in-time, in this region) and a daily snapshot copied to the vault in the backup region. The vaults,
+# locked in compliance mode, are infra/aws/standing's (module backup-vaults, ADR 0066). Optionally a further copy to a
+# vault in a separate backup account, which is the only copy that survives the account itself being closed.
 
 terraform {
   required_version = "~> 1.13"
   required_providers {
     aws = {
-      source                = "hashicorp/aws"
-      version               = "~> 6.74"
-      configuration_aliases = [aws.backup_region]
+      source  = "hashicorp/aws"
+      version = "~> 6.74"
     }
   }
 }
 
 data "aws_partition" "current" {}
-
-resource "aws_backup_vault" "primary" {
-  name        = "${var.name}-primary"
-  kms_key_arn = var.kms_key_arn
-}
-
-resource "aws_backup_vault_lock_configuration" "primary" {
-  backup_vault_name   = aws_backup_vault.primary.name
-  min_retention_days  = var.min_retention_days
-  max_retention_days  = var.max_retention_days
-  changeable_for_days = var.lock_grace_days
-}
-
-resource "aws_backup_vault" "copy" {
-  provider    = aws.backup_region
-  name        = "${var.name}-copy"
-  kms_key_arn = var.backup_region_kms_key_arn
-}
-
-resource "aws_backup_vault_lock_configuration" "copy" {
-  provider            = aws.backup_region
-  backup_vault_name   = aws_backup_vault.copy.name
-  min_retention_days  = var.min_retention_days
-  max_retention_days  = var.max_retention_days
-  changeable_for_days = var.lock_grace_days
-}
 
 resource "aws_backup_plan" "rds" {
   name = "${var.name}-rds"
@@ -48,7 +21,7 @@ resource "aws_backup_plan" "rds" {
   # Point-in-time recovery to the second, for as long as RDS allows continuous backups (up to 35 days).
   rule {
     rule_name                = "continuous"
-    target_vault_name        = aws_backup_vault.primary.name
+    target_vault_name        = var.primary_vault_name
     schedule                 = "cron(0 1 * * ? *)"
     enable_continuous_backup = true
     start_window             = 60
@@ -62,7 +35,7 @@ resource "aws_backup_plan" "rds" {
   # to the locked vault in the backup region and, when one is given, to the backup account's.
   rule {
     rule_name         = "daily-snapshot"
-    target_vault_name = aws_backup_vault.primary.name
+    target_vault_name = var.primary_vault_name
     schedule          = "cron(0 3 * * ? *)"
     start_window      = 60
     completion_window = 180
@@ -70,7 +43,7 @@ resource "aws_backup_plan" "rds" {
       delete_after = var.snapshot_retention_days
     }
     copy_action {
-      destination_vault_arn = aws_backup_vault.copy.arn
+      destination_vault_arn = var.copy_vault_arn
       lifecycle {
         delete_after = var.snapshot_retention_days
       }

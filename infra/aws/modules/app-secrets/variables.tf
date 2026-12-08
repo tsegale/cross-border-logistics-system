@@ -34,8 +34,20 @@ variable "realm_secret_keys" {
 }
 
 variable "readable_secret_arns" {
-  description = "Secrets made elsewhere that External Secrets also syncs: RDS's master secrets, the Valkey user's."
+  description = "Secrets made elsewhere that External Secrets also syncs: RDS's master secrets, the Valkey user's, the standing ones filled by hand."
   type        = list(string)
+}
+
+variable "readable_key_arns" {
+  description = "Other keys those secrets are encrypted with (infra/aws/standing's), decrypted through Secrets Manager only."
+  type        = list(string)
+  default     = []
+}
+
+variable "recovery_window_days" {
+  description = "Days a deleted generated secret can be restored; 0 deletes it at once, so a rebuilt environment can reuse its name."
+  type        = number
+  default     = 30
 }
 
 variable "cluster_name" {

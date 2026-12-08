@@ -66,8 +66,18 @@ resource "aws_db_parameter_group" "postgres17" {
   }
 }
 
+# The log groups RDS exports to, made here rather than by RDS: one RDS makes itself never expires and outlives the
+# instance, so every rebuilt environment would leave one behind (ADR 0066). Made first, deleted last.
+resource "aws_cloudwatch_log_group" "postgresql" {
+  for_each          = var.databases
+  name              = "/aws/rds/instance/${var.name}-${each.key}/postgresql"
+  retention_in_days = 30
+  kms_key_id        = var.kms_key_arn
+}
+
 resource "aws_db_instance" "this" {
-  for_each = var.databases
+  for_each   = var.databases
+  depends_on = [aws_cloudwatch_log_group.postgresql]
 
   identifier     = "${var.name}-${each.key}"
   engine         = "postgres"
@@ -98,7 +108,7 @@ resource "aws_db_instance" "this" {
   backup_window            = "01:00-02:00"
   maintenance_window       = "sun:02:30-sun:03:30"
   copy_tags_to_snapshot    = true
-  delete_automated_backups = false
+  delete_automated_backups = !var.keep_backups_on_delete
 
   auto_minor_version_upgrade = true
   apply_immediately          = false
@@ -108,9 +118,11 @@ resource "aws_db_instance" "this" {
   performance_insights_kms_key_id       = var.performance_insights ? var.kms_key_arn : null
   performance_insights_retention_period = var.performance_insights ? 7 : null
 
-  deletion_protection       = var.deletion_protection
-  skip_final_snapshot       = false
-  final_snapshot_identifier = "${var.name}-${each.key}-final"
+  deletion_protection = var.deletion_protection
+  # A final snapshot has a fixed name: an environment destroyed twice would collide on it. Staging, rebuilt every
+  # session from nothing, takes none (ADR 0066); its locked vault holds the backups a session takes.
+  skip_final_snapshot       = !var.keep_backups_on_delete
+  final_snapshot_identifier = var.keep_backups_on_delete ? "${var.name}-${each.key}-final" : null
 
   tags = { "freightflow.dev/database" = each.key }
 }
