@@ -4,10 +4,10 @@ A microservices backend for a freight forwarder on the Walvis Bay (`NAWVB`, Nami
 Customers get freight quotes, book shipments and follow them through ports and customs, and every charge
 settles through an internal double-entry ledger with accounts in `NAD`, `ZAR` and `EUR`.
 
-Java 21, Spring Boot 4.2, Spring Cloud Gateway, PostgreSQL 17, Kafka, Docker. Built in phases; each phase ships
+Java 21, Spring Boot 4.2, Spring Cloud Gateway, PostgreSQL 17, Kafka, Docker, Kubernetes on AWS. Built in phases; each phase ships
 with tests, CI, architecture decision records and measured numbers.
 
-> **Status:** Phase 7 (hardening): TLS on every hop with mutual TLS between services, least-privilege database roles and containers, bounded inputs, a pinned and signed supply chain, an invariant auditor, point-in-time recovery, and the stack's knee, a two-hour soak and eight chaos experiments measured on hosted runners. Phase 6 brought real-world data; Phase 5 observability; Phase 4 events; Phase 3 identity; Phase 2 the payment saga; Phase 1 the ledger and shipments.
+> **Status:** Phase 8 (cloud deployment), in progress: OpenTofu for AWS in three zones, EKS with Karpenter on Graviton, Multi-AZ RDS, Strimzi Kafka, Valkey, Argo CD with signed-image admission, locked cross-region backups and keyless CI/CD; built and tested on kind, staging not yet applied. Phase 7 (hardening): TLS on every hop with mutual TLS between services, least-privilege database roles and containers, bounded inputs, a pinned and signed supply chain, an invariant auditor, point-in-time recovery, and the stack's knee, a two-hour soak and eight chaos experiments measured on hosted runners. Phase 6 brought real-world data; Phase 5 observability; Phase 4 events; Phase 3 identity; Phase 2 the payment saga; Phase 1 the ledger and shipments.
 
 ## Architecture
 
@@ -31,6 +31,76 @@ with tests, CI, architecture decision records and measured numbers.
                                         ▼
                           notification-service :8083 ──SMTP──▶ Mailpit     (Phase 4; own Postgres)
 ```
+
+## Phase 8: on AWS, from code
+
+Phase 8 runs the same system the way a German fintech or logistics company would: on AWS in Frankfurt
+(eu-central-1), across three availability zones, from code, deployed by GitOps, with no long-lived cloud credential
+and backups that an attacker who owns the account cannot delete. The laptop stack is unchanged:
+`docker compose up -d --wait` still starts it.
+
+```
+                       staging.freightflow.mrparata.codes (Route 53, delegated; ACM, CAA: Amazon only)
+                                              │ HTTPS, TLS 1.3/1.2
+  client ──▶ AWS WAF (reputation, common rules, per-source rates) ──▶ ALB (public subnets, 3 zones)
+                                              │ HTTPS to pod IPs (TargetGroupBinding)
+  ┌──────────── VPC 10.40.0.0/16, private subnets in eu-central-1a / 1b / 1c ────────────────────────────┐
+  │  EKS 1.37: 3 × m7g.large system nodes, Karpenter's Graviton nodes for everything else                │
+  │                                                                                                        │
+  │   api-gateway ×2-6 ──mTLS──▶ banking ×2-6 ◀──mTLS── logistics ×2-6      notification ×2-6 (KEDA, lag)   │
+  │        │                         │                      │                        │                      │
+  │        │ TLS + AUTH              └────── Kafka (Strimzi, 3 brokers, 1 per zone, RF 3, minISR 2) ◀──┘     │
+  │        ▼                                                                                               │
+  │   ElastiCache Valkey          Keycloak ×2 (operator, 1 per zone)    cert-manager (internal CA, 24 h)    │
+  │   (primary + replica)         Argo CD · Kyverno (signed images only) · External Secrets · KEDA         │
+  │                               Prometheus · Alertmanager · Grafana · Loki · Tempo · OTel agent+gateway  │
+  │                                                                                                        │
+  │   RDS PostgreSQL 17, Multi-AZ, one instance per database: banking · logistics · notification · keycloak │
+  │   egress: one regional NAT gateway; S3 gateway endpoint                                                │
+  └────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+        │ secrets: Secrets Manager (KMS)         │ backups: AWS Backup, Vault Lock (compliance mode)
+        ▼                                        ▼
+   External Secrets ──▶ Kubernetes Secrets    vault eu-central-1 (continuous, PITR) ──copy──▶ vault eu-west-1
+                                              RDS automated backups ──replicated──▶ eu-west-1
+
+  GitHub Actions ──OIDC──▶ plan role (pull requests) · apply role (main, approved) · verify role (after a deploy)
+  CloudWatch alarms (RDS, Valkey, ALB, WAF, NAT, Backup) ──▶ SNS (KMS) ──▶ email;   AWS Budgets ──▶ email
+```
+
+- **Infrastructure as code** (ADRs 0050 to 0057). OpenTofu 1.13 in modules (network, EKS, RDS, Valkey, edge, backup,
+  KMS, alarms, budget), state in a versioned, KMS-encrypted S3 bucket with OpenTofu's own state encryption on top.
+  Every generated password is ephemeral and written through write-only arguments, so it reaches Secrets Manager and
+  never the state or a plan; CI fails a plan whose state holds one (ADR 0064).
+- **No single point of failure** in the request path: two or more replicas of everything, spread over the three
+  zones; Multi-AZ RDS; Valkey with automatic failover, replacing Phase 7's single Redis; two Keycloak instances
+  sharing sessions, replacing Phase 7's single Keycloak (ADRs 0051, 0054, 0055, 0059); a regional NAT gateway (ADR
+  0052).
+- **GitOps** (ADRs 0060, 0061). Argo CD syncs the cluster from git in waves: operators, secrets, each database's
+  owner role, each service's migrate Job (ADR 0048), then the service. A deploy is a commit that changes an image's
+  digest; a rollback reverts it. Kyverno admits FreightFlow's images only by digest and only with a keyless signature
+  from `ci.yml` on main.
+- **Migrations that never break the running release** (ADR 0062): expand, then contract, checked statically on every
+  pull request, and the last published release is started on the new schema in CI.
+- **Scaling** (ADR 0063): CPU for the HTTP services, consumer lag for notification (KEDA); every pool sized so
+  (maximum replicas + one surging) × pool stays inside the database's connection limit
+  (`scripts/connection_budget.py`).
+- **Backups that survive the account** (ADR 0056): RDS's own backups replicated to eu-west-1, plus AWS Backup in
+  compliance-mode locked vaults in both regions, which not even the root user can empty early.
+- **CI/CD without keys** (ADR 0064): GitHub's OIDC token assumes a read-only plan role on pull requests, an apply role
+  only from main in an environment the owner approves, and a verify role that runs the smoke test and the invariant
+  auditor against staging after each deploy. Every infrastructure pull request gets fmt, validate, tflint, Trivy, the
+  plan and the cost difference.
+- **Observability as on the laptop** (ADR 0065): the same rules, promtool tests and dashboards, in the cluster;
+  CloudWatch alarms for what only AWS sees.
+
+What is measured so far, all on a GitHub-hosted ubuntu-24.04 runner in the "Charts on kind" job (run 47971528611): the
+charts install on kind and the smoke test passes (106 calls); three services rolled in turn under 4 bookings a second
+for 4 minutes, 961 bookings accepted and none failed, every outbox drained and the invariant audit clean; the
+admission policy admits the promoted image by digest and refuses it by tag or with another workflow's signature; KEDA
+reads the lag of every topic notification consumes. The monthly cost is estimated from AWS's price list at 1,224 USD
+for staging as built and 710 USD scaled down ([cloud-cost.md](docs/benchmarks/cloud-cost.md)); staging has not been
+applied yet, so the cloud chaos runs, the knee on EKS and the RDS restore are still to be measured. From an empty AWS
+account to a running system and back: [docs/deployment.md](docs/deployment.md).
 
 ## Phase 7: hardening
 
@@ -649,7 +719,7 @@ Integration tests start their own PostgreSQL 17 in Testcontainers, so Docker mus
 | 5 | Observability: OpenTelemetry traces, metrics and logs, Grafana dashboards, SLOs and alerts | Done |
 | 6 | Real-world data: ECB reference rates, duties and import VAT with the EPA preference, DCSA carrier tracking, UN/LOCODE | Done |
 | 7 | Hardening: TLS and mTLS, least privilege, bounded inputs, signed supply chain, invariant auditor, point-in-time recovery, load, soak and chaos | Done |
-| 8 | Cloud deployment: managed Postgres and Kafka, secrets manager, off-site backups with object lock | Planned |
+| 8 | Cloud deployment: OpenTofu on AWS in three zones, EKS, Multi-AZ RDS, Strimzi Kafka, Valkey, Argo CD, signed-image admission, Secrets Manager, locked cross-region backups, OIDC CI/CD | In progress |
 
 ## Repository layout
 
@@ -663,7 +733,10 @@ scripts/seed_demo.sh    end-to-end demo data seeder through the gateway
 scripts/smoke_test.sh   end-to-end smoke test, stops at the first unexpected status
 scripts/token.sh        a real token for a demo persona (ADR 0016)
 scripts/generate_secrets.py  every secret, into the git-ignored secrets/ (ADR 0019)
-docs/adr/               architecture decision records (0001-0020)
+docs/adr/               architecture decision records (0001-0065)
+docs/deployment.md      from an empty AWS account to a running system, and back (Phase 8)
+infra/aws/              OpenTofu: the bootstrap (state, CI roles), modules, environments (Phase 8)
+deploy/                 Helm charts, Argo CD's applications, environments' values, the kind tests (Phase 8)
 docs/threat-model.md    STRIDE per trust boundary, threats mapped to controls and tests
 infra/keycloak/         the Keycloak image and the freightflow realm (ADR 0016)
 docs/api/               banking's committed OpenAPI contract (ADR 0014)
