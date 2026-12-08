@@ -22,3 +22,8 @@ output "verify_role_arn" {
   description = "Assumed by the post-deploy check in the staging-verify environment (GitHub variable AWS_VERIFY_ROLE_ARN)."
   value       = aws_iam_role.verify.arn
 }
+
+output "teardown_role_arn" {
+  description = "Assumed by the staging teardown in the staging-teardown environment (GitHub variable AWS_TEARDOWN_ROLE_ARN)."
+  value       = aws_iam_role.teardown.arn
+}

@@ -220,10 +220,11 @@ data "aws_iam_policy_document" "apply_trust" {
 }
 
 resource "aws_iam_role" "apply" {
-  name                 = "freightflow-ci-apply"
-  description          = "OpenTofu apply from main of ${local.repository}, behind an approved GitHub environment"
-  assume_role_policy   = data.aws_iam_policy_document.apply_trust.json
-  max_session_duration = 3600
+  name               = "freightflow-ci-apply"
+  description        = "OpenTofu apply from main of ${local.repository}, behind an approved GitHub environment"
+  assume_role_policy = data.aws_iam_policy_document.apply_trust.json
+  # A session's bring-up (EKS, Multi-AZ RDS, then every application) can take longer than an hour (ADR 0066).
+  max_session_duration = 10800
 }
 
 # Everything but IAM, and IAM only on FreightFlow's own roles and policies: the apply role cannot change who else
@@ -258,13 +259,77 @@ data "aws_iam_policy_document" "apply_iam" {
     sid       = "NotTheCiRoles"
     effect    = "Deny"
     actions   = ["iam:*"]
-    resources = [aws_iam_role.plan.arn, aws_iam_role.verify.arn, "arn:${data.aws_partition.current.partition}:iam::${local.account_id}:role/freightflow-ci-apply"]
+    resources = [aws_iam_role.plan.arn, aws_iam_role.verify.arn, "arn:${data.aws_partition.current.partition}:iam::${local.account_id}:role/freightflow-ci-apply", "arn:${data.aws_partition.current.partition}:iam::${local.account_id}:role/freightflow-ci-teardown"]
+  }
+  # The budget's hard stop (infra/aws/standing, ADR 0066) is out of CI's reach: neither its budget and action, nor the
+  # stop policy and the role Budgets attaches it with, nor the standing root's or this root's state.
+  statement {
+    sid       = "NotTheBudgetsStop"
+    effect    = "Deny"
+    actions   = ["budgets:ModifyBudget", "budgets:DeleteBudget", "budgets:CreateBudgetAction", "budgets:UpdateBudgetAction", "budgets:DeleteBudgetAction", "budgets:ExecuteBudgetAction"]
+    resources = ["*"]
+  }
+  statement {
+    sid     = "NotTheStopsIam"
+    effect  = "Deny"
+    actions = ["iam:*"]
+    resources = [
+      "arn:${data.aws_partition.current.partition}:iam::${local.account_id}:role/freightflow-budget-*",
+      "arn:${data.aws_partition.current.partition}:iam::${local.account_id}:policy/freightflow-budget-*",
+    ]
+  }
+  statement {
+    sid       = "NotTheStandingState"
+    effect    = "Deny"
+    actions   = ["s3:PutObject", "s3:DeleteObject"]
+    resources = ["${aws_s3_bucket.state.arn}/standing/*", "${aws_s3_bucket.state.arn}/bootstrap/*"]
   }
 }
 
 resource "aws_iam_role_policy" "apply_iam" {
   name   = "own-iam"
   role   = aws_iam_role.apply.id
+  policy = data.aws_iam_policy_document.apply_iam.json
+}
+
+# Tears staging down (scripts/staging_teardown.sh): from the staging-teardown environment only, which needs no approval,
+# so the 22:00 schedule runs unattended. Its rights are the apply role's, and it is not the role the budget's action
+# stops: past the budget nothing new can be applied, and what exists can still be taken down (ADR 0066).
+data "aws_iam_policy_document" "teardown_trust" {
+  statement {
+    actions = ["sts:AssumeRoleWithWebIdentity"]
+    principals {
+      type        = "Federated"
+      identifiers = [aws_iam_openid_connect_provider.github.arn]
+    }
+    condition {
+      test     = "StringEquals"
+      variable = "token.actions.githubusercontent.com:aud"
+      values   = ["sts.amazonaws.com"]
+    }
+    condition {
+      test     = "StringEquals"
+      variable = "token.actions.githubusercontent.com:sub"
+      values   = ["repo:${local.repository}:environment:staging-teardown"]
+    }
+  }
+}
+
+resource "aws_iam_role" "teardown" {
+  name                 = "freightflow-ci-teardown"
+  description          = "Takes staging down from main of ${local.repository}, manually or at 22:00 Windhoek time"
+  assume_role_policy   = data.aws_iam_policy_document.teardown_trust.json
+  max_session_duration = 10800
+}
+
+resource "aws_iam_role_policy_attachment" "teardown_power_user" {
+  role       = aws_iam_role.teardown.name
+  policy_arn = "arn:${data.aws_partition.current.partition}:iam::aws:policy/PowerUserAccess"
+}
+
+resource "aws_iam_role_policy" "teardown_iam" {
+  name   = "own-iam"
+  role   = aws_iam_role.teardown.id
   policy = data.aws_iam_policy_document.apply_iam.json
 }
 
