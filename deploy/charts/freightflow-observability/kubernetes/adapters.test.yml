@@ -38,9 +38,10 @@ tests:
   - name: a certificate cert-manager has not renewed, and one it has
     interval: 1m
     input_series:
-      # Expires 3 h after the start: under the 6 h threshold from the first minute.
+      # Always 3 h from now (the timestamp moves with the clock): under the 6 h threshold, and the same value whichever
+      # minute the alert's group reads the recording rule from.
       - series: certmanager_certificate_expiration_timestamp_seconds{namespace="freightflow", name="banking-service"}
-        values: 10800x15
+        values: 10800+60x15
       # Expires in a day: renewed, quiet.
       - series: certmanager_certificate_expiration_timestamp_seconds{namespace="freightflow", name="logistics-service"}
         values: 86400x15
@@ -53,6 +54,6 @@ tests:
         exp_alerts:
           - exp_labels: {severity: page, tlscheck_x509_cn: banking-service}
             exp_annotations:
-              summary: "The certificate of banking-service expires in 2h 50m 0s"
+              summary: "The certificate of banking-service expires in 3h 0m 0s"
               description: "The certificate agent has not renewed it for two hours; at expiry its TLS connections fail."
               runbook_url: https://github.com/tsegale/cross-border-logistics-system/blob/main/docs/runbooks/certificate-not-renewed.md
