@@ -26,6 +26,8 @@ mkdir -p "$OUT"
 log() { printf '%s %s\n' "$(date -u +%H:%M:%S)" "$*"; }
 
 log "dry runs: every experiment, both sessions and the knee, as staging would run them"
+# A dry run calls nothing and changes nothing on this machine either: secrets/ and the repository are as before.
+before="$(cd "$ROOT" && find secrets -type f -exec sha256sum {} + | sort; git -C "$ROOT" status --porcelain --untracked-files=no)"
 python3 "$ROOT/scripts/chaos.py" --target staging --dry-run all > "$OUT/dry-run-experiments.txt"
 python3 "$ROOT/scripts/cloud_session.py" session-1 --dry-run > "$OUT/dry-run-session-1.txt"
 python3 "$ROOT/scripts/cloud_session.py" session-2 --dry-run > "$OUT/dry-run-session-2.txt"
@@ -39,6 +41,8 @@ for session in 1 2; do
     || { log "FAIL session-${session}'s dry run did not finish"; exit 1; }
 done
 tail -n 1 "$OUT"/dry-run-*.txt
+after="$(cd "$ROOT" && find secrets -type f -exec sha256sum {} + | sort; git -C "$ROOT" status --porcelain --untracked-files=no)"
+[[ "$before" == "$after" ]] || { log "FAIL a dry run changed secrets/ or the working tree"; diff <(echo "$before") <(echo "$after"); exit 1; }
 
 export FREIGHTFLOW_TARGET=kubernetes
 log "two replicas of the gateway (its limits raised, as cloud_ops does) and the services, two Keycloak instances"

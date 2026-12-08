@@ -102,7 +102,7 @@ class Session:
         """Dispatches the workflow on main, waits for it (the owner approves it in GitHub), keeps its artifact."""
         ops = self.ops
         workflow = WORKFLOWS[step.name]
-        if step.name == "down":
+        if step.name == "down" and not ops.dry_run:
             (REPOSITORY / "secrets" / "keycloak.env").unlink(missing_ok=True)
         dispatched = datetime.now(timezone.utc)
         ops.sh(["gh", "workflow", "run", workflow, "--ref", "main"])
