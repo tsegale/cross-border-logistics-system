@@ -36,16 +36,23 @@ spec:
       # Spring's graceful shutdown drains in-flight requests and stops the Kafka listeners (server.shutdown: graceful);
       # the pre-stop pause first lets the endpoint's removal reach every kube-proxy and the load balancer.
       terminationGracePeriodSeconds: {{ .Values.terminationGracePeriodSeconds }}
+      # Each ReplicaSet spreads on its own (pod-template-hash), and a cordoned or tainted node is no domain to spread
+      # onto (nodeTaintsPolicy: Honor). Without both, a drain during a rollout deadlocked it on kind: the old pods and
+      # the drained node, counted as an empty zone, left no node within the skew for the new pod.
       topologySpreadConstraints:
         - maxSkew: 1
           topologyKey: topology.kubernetes.io/zone
           whenUnsatisfiable: {{ .Values.topologySpread.whenUnsatisfiable }}
+          nodeTaintsPolicy: Honor
+          matchLabelKeys: [pod-template-hash]
           labelSelector:
             matchLabels:
               {{- include "freightflow.selector" . | nindent 14 }}
         - maxSkew: 1
           topologyKey: kubernetes.io/hostname
           whenUnsatisfiable: ScheduleAnyway
+          nodeTaintsPolicy: Honor
+          matchLabelKeys: [pod-template-hash]
           labelSelector:
             matchLabels:
               {{- include "freightflow.selector" . | nindent 14 }}
