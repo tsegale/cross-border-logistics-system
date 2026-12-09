@@ -108,9 +108,13 @@ metadata:
 spec:
   maxUnavailable: 1
   unhealthyPodEvictionPolicy: AlwaysAllow
+  # Not the migrate Job's pods, which share the selector (for the network policy): a Job has no scale subresource,
+  # so a budget that matched them could not count its expected pods and would refuse every eviction, every drain.
   selector:
     matchLabels:
       {{- include "freightflow.selector" . | nindent 6 }}
+    matchExpressions:
+      - { key: app.kubernetes.io/component, operator: NotIn, values: [migrate] }
 {{- end }}
 
 {{- define "freightflow.hpa" -}}
