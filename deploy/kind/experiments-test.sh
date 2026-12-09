@@ -11,8 +11,9 @@
 #   4. The pod and node faults: keycloak-pod-lost, kafka-broker-lost, rollout-under-load,
 #      node-drained-during-rollout, keda-scale-up; each must end with the auditor passing and every booking settled
 #      (chaos.py's exit code). Their failed requests are reported, not asserted: on kind the stand-in databases are
-#      single pods on node-local volumes, which a drained node takes away, and the steady state reaches the gateway
-#      through a port-forward to one pod. On staging the done-when is asserted from the results.
+#      single pods on node-local volumes, which the drains leave in place (labelled freightflow.dev/stand-in, as RDS
+#      is off the nodes on staging), and the steady state reaches the gateway through a port-forward to one pod. On
+#      staging the done-when is asserted from the results.
 #   5. scripts/cloud_knee.py --target kind at 4 bookings a second for 30 s: the Job, its network policies, the summary
 #      read back from its log, the drain.
 #

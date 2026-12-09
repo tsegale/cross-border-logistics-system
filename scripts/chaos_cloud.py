@@ -82,9 +82,15 @@ def cordon(ops: Ops, node: str, on: bool) -> None:
     ops.kubectl("cordon" if on else "uncordon", node)
 
 
+# kind's stand-ins for RDS are single pods on node-local volumes: a drain that evicted one would take its database
+# away until the node came back, which RDS on staging never does. No pod on staging has the label.
+STAND_IN = "freightflow.dev/stand-in!=true"
+
+
 def drain(ops: Ops, node: str) -> None:
     # PodDisruptionBudgets hold: one pod of each workload at a time (maxUnavailable 1).
-    ops.kubectl("drain", node, "--ignore-daemonsets", "--delete-emptydir-data", "--timeout=600s", timeout=660)
+    ops.kubectl("drain", node, "--ignore-daemonsets", "--delete-emptydir-data", f"--pod-selector={STAND_IN}",
+                "--timeout=600s", timeout=660)
 
 
 def pick_node(ops: Ops, selector: str) -> str:
