@@ -10,7 +10,7 @@
 #   3. The invariant auditor on Kubernetes, the topics read in a broker pod as the `auditor` KafkaUser.
 #   4. The pod and node faults: keycloak-pod-lost, kafka-broker-lost, rollout-under-load,
 #      node-drained-during-rollout, keda-scale-up; each must end with the auditor passing and every booking settled
-#      (chaos.py's exit code). Their failed requests are reported, not asserted: on kind the stand-in databases are
+#      (chaos.py's exit code), and with its fault having happened as written. Their failed requests are reported, not asserted: on kind the stand-in databases are
 #      single pods on node-local volumes, which the drains leave in place (labelled freightflow.dev/stand-in, as RDS
 #      is off the nodes on staging), and the steady state reaches the gateway through a port-forward to one pod. On
 #      staging the done-when is asserted from the results.
@@ -73,10 +73,17 @@ grep -q "records," "$OUT/invariants-before.log" || { log "FAIL the auditor read 
 failed=0
 for name in keycloak-pod-lost kafka-broker-lost rollout-under-load node-drained-during-rollout keda-scale-up; do
   log "experiment ${name}"
-  if python3 "$ROOT/scripts/chaos.py" --target kind "$name" --json "$OUT/${name}.json" > "$OUT/${name}.log" 2>&1; then
+  if ! python3 "$ROOT/scripts/chaos.py" --target kind "$name" --json "$OUT/${name}.json" > "$OUT/${name}.log" 2>&1; then
+    log "FAIL ${name}"; tail -n 30 "$OUT/${name}.log"; failed=1
+  elif python3 -c 'import json, sys; sys.exit("fault_error" in json.load(open(sys.argv[1])).get("measured", {}))'       "$OUT/${name}.json"; then
     log "ok   ${name}"
   else
-    log "FAIL ${name}"; tail -n 30 "$OUT/${name}.log"; failed=1
+    # The fault itself did not happen as written: the audit passing proves nothing. The cluster as it is now.
+    log "FAIL ${name}: its fault failed"; grep -m 3 "the fault failed" "$OUT/${name}.log" | cut -c1-400; failed=1
+    { kubectl get nodes -o wide; kubectl -n "$NS" get pods -o wide; kubectl -n "$NS" get pdb
+      kubectl -n "$NS" get events --sort-by=.lastTimestamp | tail -n 60
+      kubectl -n "$NS" describe pods --field-selector=status.phase!=Running 2> /dev/null | tail -n 120
+    } > "$OUT/${name}-state.txt" 2>&1 || true
   fi
 done
 
