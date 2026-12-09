@@ -27,6 +27,7 @@ import os
 import re
 import subprocess
 import sys
+import threading
 import time
 import uuid
 from functools import lru_cache
@@ -181,12 +182,18 @@ def _secret(namespace: str, name: str, key: str) -> str:
                                     f"jsonpath={{.data.{escaped}}}")).decode()
 
 
+# One Kafka tool at a time from this process: each is a JVM in a broker's container, inside the broker's memory limit,
+# and two at once (a sampler's thread and a wait) were killed there (exit 137) on kind.
+KAFKA_TOOL = threading.Lock()
+
+
 def kafka(command: str, user: str = "auditor", timeout: int = 1800) -> str:
     """A Kafka tool's command line with {bootstrap}, {config} and {group} filled in for the target."""
     if TARGET == "compose":
         filled = command.format(bootstrap="kafka:29092", config="/tmp/kafka-tls/admin.properties",
                                 group=f"audit-{uuid.uuid4().hex[:8]}")
-        return run([*COMPOSE, "exec", "-T", "kafka", "bash", "-c", f"{TOOL_ENV} {filled}"], timeout=timeout)
+        with KAFKA_TOOL:
+            return run([*COMPOSE, "exec", "-T", "kafka", "bash", "-c", f"{TOOL_ENV} {filled}"], timeout=timeout)
     if not has_cluster():
         raise RuntimeError("no broker access through the public edge: set FREIGHTFLOW_CLUSTER=1 with kubectl on the "
                            "cluster")
@@ -204,8 +211,9 @@ def kafka(command: str, user: str = "auditor", timeout: int = 1800) -> str:
     # stream is the experiments' own doing, and the next attempt asks a broker that is running then.
     for attempt in range(3):
         try:
-            return run(["kubectl", "-n", NAMESPACE, "exec", "-i", broker_pod(), "-c", "kafka", "--", "bash", "-c",
-                        script], stdin=secrets, timeout=timeout)
+            with KAFKA_TOOL:
+                return run(["kubectl", "-n", NAMESPACE, "exec", "-i", broker_pod(), "-c", "kafka", "--", "bash",
+                            "-c", script], stdin=secrets, timeout=timeout)
         except RuntimeError as error:
             if attempt == 2:
                 raise
