@@ -39,7 +39,8 @@ spec:
     matchLabels: { app.kubernetes.io/name: {{ $name }} }
   template:
     metadata:
-      labels: { app.kubernetes.io/name: {{ $name }}, app.kubernetes.io/part-of: freightflow }
+      # A stand-in for RDS: section 5's drains leave it where its node-local volume is (scripts/chaos_cloud.py).
+      labels: { app.kubernetes.io/name: {{ $name }}, app.kubernetes.io/part-of: freightflow, freightflow.dev/stand-in: "true" }
     spec:
       # Postgres is never PID 1 (ADR 0048): the pod's pause process reaps what the postmaster does not.
       shareProcessNamespace: true
