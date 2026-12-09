@@ -261,7 +261,7 @@ def audit() -> dict:
     result = subprocess.run([sys.executable, str(REPOSITORY / "scripts" / "audit_invariants.py"), "--json", str(out)],
                             capture_output=True, text=True, timeout=900)
     print(result.stdout[-3000:], flush=True)
-    verdict = json.loads(out.read_text()) if out.exists() else {"holds": False, "error": result.stderr[-500:]}
+    verdict = json.loads(out.read_text()) if out.exists() else {"holds": False, "error": result.stderr[-2000:]}
     out.unlink(missing_ok=True)
     return verdict
 

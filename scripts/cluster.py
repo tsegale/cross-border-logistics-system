@@ -26,6 +26,8 @@ import json
 import os
 import re
 import subprocess
+import sys
+import time
 import uuid
 from functools import lru_cache
 from pathlib import Path
@@ -51,7 +53,9 @@ def has_cluster() -> bool:
 def run(argv: list[str], stdin: str | None = None, timeout: int = 600, check: bool = True) -> str:
     result = subprocess.run(argv, input=stdin, capture_output=True, text=True, timeout=timeout)
     if check and result.returncode != 0:
-        raise RuntimeError(f"{' '.join(argv[:4])}: {(result.stderr + result.stdout).strip()[-600:]}")
+        # The error first: a reader's output can be megabytes of records, whose tail says nothing.
+        raise RuntimeError(f"{' '.join(argv[:4])}: exit {result.returncode}: "
+                           f"{(result.stderr.strip() or result.stdout.strip())[-600:]}")
     return result.stdout
 
 
@@ -156,11 +160,16 @@ def count(database: str, statement: str) -> int:
 
 # ---- Kafka ----
 
-@lru_cache(maxsize=1)
 def broker_pod() -> str:
-    names = kubectl("-n", NAMESPACE, "get", "pods", "-l",
-                    f"strimzi.io/cluster={KAFKA_CLUSTER},strimzi.io/broker-role=true",
-                    "--field-selector=status.phase=Running", "-o", "jsonpath={.items[*].metadata.name}").split()
+    """A broker to run Kafka's tools in, looked up each time: a drain moves them. A Ready one; a Running one only if
+    none is (a broker rejoining after a drain is Running before it serves)."""
+    out = kubectl("-n", NAMESPACE, "get", "pods", "-l",
+                  f"strimzi.io/cluster={KAFKA_CLUSTER},strimzi.io/broker-role=true",
+                  "--field-selector=status.phase=Running", "-o",
+                  'jsonpath={range .items[*]}{.metadata.name} {.status.conditions[?(@.type=="Ready")].status}'
+                  '{"\\n"}{end}')
+    rows = [line.split() for line in out.splitlines() if line.strip()]
+    names = [row[0] for row in rows if row[-1] == "True"] or [row[0] for row in rows]
     if not names:
         raise RuntimeError(f"no running broker of the {KAFKA_CLUSTER} Kafka cluster in {NAMESPACE}")
     return sorted(names)[0]
@@ -191,5 +200,15 @@ def kafka(command: str, user: str = "auditor", timeout: int = 1800) -> str:
               f'sasl.mechanism=SCRAM-SHA-512\\nsasl.jaas.config=org.apache.kafka.common.security.scram.ScramLoginModule '
               f'required username=\\"{user}\\" password=\\"%s\\";\\n" "$password" > {config}; '
               f'trap "rm -f {config} {config}.ca" EXIT; {TOOL_ENV} {filled}')
-    return run(["kubectl", "-n", NAMESPACE, "exec", "-i", broker_pod(), "-c", "kafka", "--", "bash", "-c", script],
-               stdin=secrets, timeout=timeout)
+    # Reads only, under a new group each time, so a retry is safe: a broker restarting after a drain or a dropped exec
+    # stream is the experiments' own doing, and the next attempt asks a broker that is running then.
+    for attempt in range(3):
+        try:
+            return run(["kubectl", "-n", NAMESPACE, "exec", "-i", broker_pod(), "-c", "kafka", "--", "bash", "-c",
+                        script], stdin=secrets, timeout=timeout)
+        except RuntimeError as error:
+            if attempt == 2:
+                raise
+            print(f"  kafka: {str(error)[:300]}; again in 10 s", file=sys.stderr, flush=True)
+            time.sleep(10)
+    raise AssertionError("unreachable")
