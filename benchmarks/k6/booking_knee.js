@@ -43,7 +43,7 @@ const bookingDuration = new Trend('booking_duration', true);
 const failed = new Counter('bookings_failed');
 const accepted = new Counter('bookings_accepted');
 // Failed bookings by status (0: no response), so the report says what failed; metrics are declared up front in k6.
-const FAILED_STATUSES = [0, 400, 409, 422, 429, 500, 502, 503, 504];
+const FAILED_STATUSES = [0, 400, 401, 403, 409, 422, 429, 500, 502, 503, 504];
 const failedBy = Object.fromEntries(FAILED_STATUSES.map((status) => [status, new Counter(`bookings_failed_${status}`)]));
 const failedOther = new Counter('bookings_failed_other');
 // The gateway's 503s: refused by its upstream pool (ADR 0049) or the service unreachable.

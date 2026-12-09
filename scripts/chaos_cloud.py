@@ -24,7 +24,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "benchmarks"))
 import cluster  # noqa: E402
 from cloud_knee import Knee  # noqa: E402
-from cloud_knee import seconds as knee_seconds  # noqa: E402
 from cloud_ops import NAME, NAMESPACE, REGION, Ops, log  # noqa: E402
 
 SERVICES = ["logistics-service", "banking-service", "notification-service"]
@@ -119,22 +118,50 @@ def load_result(data: dict, rate: int) -> dict:
             "failed_by_status": failed}
 
 
-def with_load(fault: Fault, rate: int, duration: str, body: Callable[[], dict]) -> dict:
-    """Runs `body` while k6 offers `rate` bookings a second from inside the cluster (cloud_knee's Job), then collects
-    the load's result. `duration` must outlast the body: whether it did is recorded."""
+# Keycloak's access tokens live 5 minutes (the realm's accessTokenLifespan, 300 s) and a Job's are fetched when it
+# starts, so a load longer than that is a chain of short Jobs: each SEGMENT long, the next started every STAGGER while
+# the body runs. They overlap by SEGMENT - STAGGER, so the load never stops; during an overlap up to twice `rate` is
+# offered, which the result records.
+SEGMENT, STAGGER = "3m", 150
+
+
+def with_load(fault: Fault, rate: int, body: Callable[[], dict]) -> dict:
+    """Runs `body` while k6 offers `rate` bookings a second from inside the cluster (cloud_knee's Jobs, one after
+    another with fresh tokens), then collects the load's result over every Job."""
     ops = fault.ops
     ops.gateway_limits_raised()
-    knee = Knee(ops, Path("."), duration, payers=8, cpu="500m")
+    knee = Knee(ops, Path("."), SEGMENT, payers=8, cpu="500m")
+    names: list[str] = []
+    done = threading.Event()
+
+    def relay() -> None:
+        while True:
+            names.append(knee.start(rate, SEGMENT, f"{fault.run[-6:]}l{len(names)}"))
+            # A dry run shows the first Job only: its pauses take no time, so the chain would never wait.
+            if done.wait(None if ops.dry_run else STAGGER):
+                return
+
     try:
         knee.prepare()
-        name = knee.start(rate, duration, f"{fault.run[-6:]}l")
-        # The Job's setup (accounts, deposits) and a minute of load before the fault.
+        relaying = threading.Thread(target=relay, daemon=True)
+        relaying.start()
+        # The first Job's setup (accounts, deposits) and a minute of load before the fault.
         ops.pause(90, "the load's setup and a minute of steady load")
-        started = time.monotonic()
-        measured = body()
-        body_seconds = time.monotonic() - started
-        load = load_result(knee.finish(name, duration), rate)
-        load["outlasted_the_fault"] = ops.dry_run or body_seconds + 90 < knee_seconds(duration)
+        try:
+            measured = body()
+        finally:
+            done.set()
+            relaying.join()
+        results = [load_result(knee.finish(name, SEGMENT), rate) for name in names]
+        failed_by: dict[str, int] = {}
+        for result in results:
+            for status, count in result["failed_by_status"].items():
+                failed_by[status] = failed_by.get(status, 0) + count
+        load = {"offered_per_second": rate, "jobs": len(results),
+                "accepted": sum(result["accepted"] for result in results),
+                "failed": sum(result["failed"] for result in results), "failed_by_status": failed_by,
+                "note": f"Jobs of {SEGMENT}, one started every {STAGGER} s: up to {2 * rate} a second where two "
+                        "overlap"}
         return {**measured, "load": load}
     finally:
         knee.cleanup()
@@ -207,7 +234,7 @@ def rollout_under_load(fault: Fault, rate: int = 4) -> dict:
             times[service] = round(time.monotonic() - started)
         return {"rolled_seconds": times}
 
-    measured = with_load(fault, rate, "12m", roll)
+    measured = with_load(fault, rate, roll)
     return {"note": f"{', '.join(SERVICES)} rolled in turn at {rate} bookings a second from inside the cluster",
             **measured}
 
@@ -307,7 +334,7 @@ def node_drained_during_rollout(fault: Fault, rate: int = 4) -> dict:
             cordon(ops, node, False)
         return {"drained_seconds": round(drained), "node": node}
 
-    measured = with_load(fault, rate, "10m", both)
+    measured = with_load(fault, rate, both)
     return {"note": f"{node} drained while logistics-service rolled, {rate} bookings a second inside the cluster",
             **measured}
 
