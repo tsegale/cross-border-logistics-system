@@ -28,8 +28,10 @@ before applying for roles. Phase 7's runner (`scripts/chaos.py`) drives Docker C
   experiment and both sessions run as dry runs in CI, and the faults that exist on kind (pods, nodes, KEDA, rollouts,
   the knee's Job) run there for real on every pull request.
 - **The steady state through the edge, load from inside.** The customer's one booking a second goes through WAF and
-  the load balancer, as on staging's smoke test. The knee and the rollouts' load run as a k6 Job against the gateway's
-  Service, with network policies of their own that the runner removes.
+  the load balancer, as on staging's smoke test. The knee and the rollouts' load run as k6 Jobs against the gateway's
+  Service, with network policies of their own that the runner removes. A Job's tokens live 5 minutes, so a rate
+  lasts at most 4, and an experiment's load is a chain of 3-minute Jobs started every 150 s (twice the rate where
+  two overlap, recorded with the result).
 - **Reaching the data**: RDS as each database's owner from a console pod that reuses the bootstrap Job's image,
   network policy and secret; Kafka in a broker pod as a new read-only `auditor` KafkaUser (topics `freightflow.*`,
   groups `audit-*`), so the auditor checks every topic's order on staging too.

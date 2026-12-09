@@ -244,6 +244,10 @@ def main() -> None:
     parser.add_argument("--dry-run", action="store_true", help="print every command; call nothing")
     args = parser.parse_args()
     rates = [int(rate) for rate in args.rates.split(",")] if args.rates else RATES
+    if seconds(args.duration) > 240:
+        # The Job's tokens are fetched when it starts and live 5 minutes (the realm's accessTokenLifespan); its
+        # setup and the pod's start come first. Longer load is a chain of Jobs (chaos_cloud.with_load).
+        sys.exit(f"cloud_knee: --duration {args.duration} outlives the Job's tokens; at most 4m")
     result = run_knee(Ops(args.target, args.dry_run), Path(args.out), rates, args.duration, args.payers, args.cpu,
                       warmup=not args.no_warmup)
     if not args.dry_run and not result["report"]:
