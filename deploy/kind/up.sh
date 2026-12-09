@@ -48,6 +48,18 @@ declare -A DIGEST
 # A build is bounded and tried twice: a dependency download that stalls inside it otherwise holds the job to its
 # limit with no output. A failed attempt prints the tail of its log.
 build() {
+  local name="$1" context="$2"
+  # CI loads the services' images from its build cache first (.github/actions/kind-images): those are not built again.
+  if [[ -n "${CI:-}" ]] && docker image inspect "${REG}/freightflow-${name}:kind" > /dev/null 2>&1; then
+    log "image ${name}: loaded from CI's build cache"
+  else
+    build_image "$name" "$context"
+  fi
+  docker push -q "${REG}/freightflow-${name}:kind" > /dev/null
+  DIGEST[$name]="$(docker inspect --format '{{index .RepoDigests 0}}' "${REG}/freightflow-${name}:kind" | sed 's/.*@//')"
+  log "image ${name} ${DIGEST[$name]}"
+}
+build_image() {
   local name="$1" context="$2" attempt buildlog
   buildlog="$(mktemp)"
   for attempt in 1 2; do
@@ -62,9 +74,6 @@ build() {
     fi
   done
   rm -f "$buildlog"
-  docker push -q "${REG}/freightflow-${name}:kind" > /dev/null
-  DIGEST[$name]="$(docker inspect --format '{{index .RepoDigests 0}}' "${REG}/freightflow-${name}:kind" | sed 's/.*@//')"
-  log "image ${name} ${DIGEST[$name]}"
 }
 log "images"
 for service in api-gateway banking-service logistics-service notification-service; do

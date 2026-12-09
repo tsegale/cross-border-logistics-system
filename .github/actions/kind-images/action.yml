@@ -1,0 +1,54 @@
+# The services' images for deploy/kind/up.sh, built from the layers the Docker image jobs cache (scope
+# <service>-amd64), so a kind job does not download every Maven dependency again: three of its builds in a row
+# stalled in `mvn dependency:go-offline` (2026-12-09). Read only: the Docker image jobs write the cache.
+# up.sh pushes and deploys what is loaded here by digest, and builds any image that is missing.
+name: kind images from the build cache
+description: Loads localhost:5001/freightflow-<service>:kind for each service, from the GitHub Actions cache
+runs:
+  using: composite
+  steps:
+    - id: buildx
+      uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      with:
+        # Not the default builder: up.sh's own `docker build` keeps loading into the daemon.
+        use: false
+    - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+      with:
+        builder: ${{ steps.buildx.outputs.name }}
+        context: api-gateway
+        platforms: linux/amd64
+        load: true
+        provenance: false
+        sbom: false
+        tags: localhost:5001/freightflow-api-gateway:kind
+        cache-from: type=gha,scope=api-gateway-amd64
+    - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+      with:
+        builder: ${{ steps.buildx.outputs.name }}
+        context: banking-service
+        platforms: linux/amd64
+        load: true
+        provenance: false
+        sbom: false
+        tags: localhost:5001/freightflow-banking-service:kind
+        cache-from: type=gha,scope=banking-service-amd64
+    - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+      with:
+        builder: ${{ steps.buildx.outputs.name }}
+        context: logistics-service
+        platforms: linux/amd64
+        load: true
+        provenance: false
+        sbom: false
+        tags: localhost:5001/freightflow-logistics-service:kind
+        cache-from: type=gha,scope=logistics-service-amd64
+    - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+      with:
+        builder: ${{ steps.buildx.outputs.name }}
+        context: notification-service
+        platforms: linux/amd64
+        load: true
+        provenance: false
+        sbom: false
+        tags: localhost:5001/freightflow-notification-service:kind
+        cache-from: type=gha,scope=notification-service-amd64

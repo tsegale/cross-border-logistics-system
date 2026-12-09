@@ -366,6 +366,12 @@ jobs:
         run: |
           cp .env.example .env
           python3 scripts/generate_secrets.py
+      # From the Docker image jobs' cached layers; up.sh builds whatever this did not load. Not fatal: a cache miss
+      # that stalls is cut off here, and up.sh builds the image itself.
+      - name: The services' images from the build cache
+        uses: ./.github/actions/kind-images
+        timeout-minutes: 20
+        continue-on-error: true
       - name: Cluster, operators, platform, Keycloak and the services, timed
         run: |
           start=$(date +%s)
@@ -474,6 +480,12 @@ jobs:
         run: |
           cp .env.example .env
           python3 scripts/generate_secrets.py
+      # From the Docker image jobs' cached layers; up.sh builds whatever this did not load. Not fatal: a cache miss
+      # that stalls is cut off here, and up.sh builds the image itself.
+      - name: The services' images from the build cache
+        uses: ./.github/actions/kind-images
+        timeout-minutes: 20
+        continue-on-error: true
       - name: Cluster, operators, platform, Keycloak and the services
         run: deploy/kind/up.sh
       - name: Dry runs, then the experiments and the knee's Job on kind
@@ -535,7 +547,9 @@ jobs:
       # Phase 7: every action is pinned to a full commit SHA, with its version beside it for Dependabot; a tag can
       # be moved by whoever controls the action's repository, a commit cannot.
       - run: |
-          unpinned="$(grep -nE '^\s*(-\s*)?uses:' .github/workflows/*.yml | grep -vE '@[0-9a-f]{40} # v[0-9.]+$' || true)"
+          # This repository's own composite actions (./.github/actions) are checked here too, and used by path.
+          unpinned="$(grep -nE '^\s*(-\s*)?uses:' .github/workflows/*.yml .github/actions/*/action.yml \
+            | grep -vE '@[0-9a-f]{40} # v[0-9.]+$' | grep -vE 'uses: \./\.github/actions/[a-z-]+$' || true)"
           if [ -n "$unpinned" ]; then
             echo "::error::actions not pinned to a commit SHA with its version:"; echo "$unpinned"; exit 1
           fi
