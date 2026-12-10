@@ -1,13 +1,99 @@
 # FreightFlow: Cross-Border Logistics System
 
-A microservices backend for a freight forwarder on the Walvis Bay (`NAWVB`, Namibia) to Hamburg (`DEHAM`, Germany) corridor.
-Customers get freight quotes, book shipments and follow them through ports and customs, and every charge
-settles through an internal double-entry ledger with accounts in `NAD`, `ZAR` and `EUR`.
+[![CI](https://github.com/tsegale/cross-border-logistics-system/actions/workflows/ci.yml/badge.svg)](https://github.com/tsegale/cross-border-logistics-system/actions/workflows/ci.yml)
 
-Java 21, Spring Boot 4.2, Spring Cloud Gateway, PostgreSQL 17, Kafka, Docker, Kubernetes on AWS. Built in phases; each phase ships
-with tests, CI, architecture decision records and measured numbers.
+A production-grade backend for a freight forwarder on the Walvis Bay (Namibia) to Hamburg (Germany) corridor.
+Customers get quotes, book shipments, follow their containers through carriers' tracking events and customs, and pay
+in `NAD`, `ZAR` or `EUR`. Every cent moves through a double-entry ledger, every outside source (exchange rates,
+tariffs, carriers) is treated as something that can fail or lie, and every claim below is measured, tested in CI or
+written down as a decision.
 
-> **Status:** Phase 8 (cloud deployment): done, cloud sessions pending. OpenTofu for AWS in three zones, EKS with Karpenter on Graviton, Multi-AZ RDS, Strimzi Kafka, Valkey, Argo CD with signed-image admission, locked cross-region backups and keyless CI/CD. The infrastructure is validated and scanned in CI (its plan needs the AWS account), and the charts run on kind on every pull request, with section 5's experiments; the sessions that measure it on AWS are planned for one week and not yet run ([report](docs/phase-8-report.md)). Phase 7 (hardening): TLS on every hop with mutual TLS between services, least-privilege database roles and containers, bounded inputs, a pinned and signed supply chain, an invariant auditor, point-in-time recovery, and the stack's knee, a two-hour soak and eight chaos experiments measured on hosted runners. Phase 6 brought real-world data; Phase 5 observability; Phase 4 events; Phase 3 identity; Phase 2 the payment saga; Phase 1 the ledger and shipments.
+**Java 21 · Spring Boot 4.2 · Spring Cloud Gateway · PostgreSQL 17 · Kafka · Keycloak · OpenTelemetry · Docker ·
+Kubernetes · OpenTofu on AWS · GitHub Actions**
+
+| 4 services | 67 ADRs | 144 test classes | 29 CI checks on every commit | 444 commits |
+| :---: | :---: | :---: | :---: | :---: |
+
+## What it does, and what makes it hard
+
+- **Money that cannot go wrong.** An append-only, double-entry ledger enforced by the database itself (triggers, a
+  deferred balance check). Holds that authorise, capture and release, idempotency keys on every write, FX at
+  exchange rates fetched from the ECB with the NAD:ZAR peg checked, and four-eyes approval for any operator moving
+  money. ([ADR 0004](docs/adr/0004-double-entry-append-only-ledger.md),
+  [0011](docs/adr/0011-holds-authorise-capture-release.md),
+  [0021](docs/adr/0021-four-eyes-approvals-for-operator-money-operations.md),
+  [0034](docs/adr/0034-live-reference-exchange-rates.md))
+- **A payment saga across services.** Booking in logistics, payment in banking: a command outbox with leases,
+  retries on unknown outcomes and parking, so a timeout never pays twice and never loses a payment.
+  ([ADR 0012](docs/adr/0012-shipment-payment-saga.md), [0025](docs/adr/0025-transactional-outbox-relay.md))
+- **Events with guarantees.** A transactional outbox into Kafka (SCRAM, ACLs, versioned JSON Schemas, no personal
+  data), idempotent consumers, retry topics and dead letters, and a notification service that mails in German and
+  English at most once. ([ADR 0023](docs/adr/0023-event-envelope-and-schema-evolution.md),
+  [0026](docs/adr/0026-consumer-idempotency-retries-and-ordering.md))
+- **Real trade rules.** EU import duty and VAT from TARIC, the SACU tariff for Namibia, and the EU-SADC EPA
+  preference applied only with a proof of origin. Duties are held as a liability, never booked as revenue. Carrier
+  tracking comes in as DCSA Track & Trace webhooks, each checked by its HMAC signature, and container numbers are
+  checked against ISO 6346. ([ADR 0035](docs/adr/0035-duties-and-import-vat-estimate.md),
+  [0036](docs/adr/0036-duties-and-taxes-as-disbursements.md), [0037](docs/adr/0037-dcsa-track-and-trace.md),
+  [worked example](#worked-example-namibian-hake-into-hamburg-with-and-without-the-proof-of-origin))
+- **Security in depth.** Keycloak with organisations and roles, tokens checked at the gateway and again in every
+  service, object-level authorisation (another customer's shipment is a 404), mutual TLS between services, least-privilege
+  database roles, bounded inputs, signed images with provenance. ([threat model](docs/threat-model.md))
+- **Operable.** OpenTelemetry traces, metrics and logs; SLOs with burn-rate alerts, each with a runbook; an invariant
+  auditor that proves the books balance after any failure; point-in-time recovery.
+  ([ADR 0044](docs/adr/0044-invariant-auditor.md), [runbooks](docs/runbooks/))
+- **Cloud-ready.** OpenTofu for AWS in Frankfurt across three zones (EKS, Multi-AZ RDS, Strimzi Kafka, Valkey,
+  WAF), Argo CD with signed-image admission, and CI/CD with no stored cloud keys. The charts run on a Kubernetes
+  cluster in CI on every pull request. The measured AWS sessions are planned and not yet run.
+  ([Phase 8 report](docs/phase-8-report.md), [deployment](docs/deployment.md))
+
+![One booking's trace across the gateway, logistics, banking and Kafka](docs/images/observability-booking-trace.png)
+
+## Measured
+
+| What | Result | Details |
+| --- | --- | --- |
+| Throughput | 96 bookings a second accepted within the 500 ms SLO and paid as fast as they arrive, in three runs out of three (4-vCPU runner, AMD EPYC 9V74) | [knee](docs/benchmarks/knee.md) |
+| Soak | 2 hours, 36,000 bookings, none failed; p95 between 18.8 and 22.7 ms | [soak](docs/benchmarks/soak.md) |
+| Chaos | 8 faults (a service killed, the broker killed, a network partition, a slow database, Keycloak down, Redis down, clock skew, a certificate expiring): every accepted booking settled, every invariant held | [chaos](docs/chaos/README.md) |
+| Kubernetes | Three services rolled under load: 961 bookings, none failed. A node drained, a broker and a Keycloak pod lost, each ending with a clean audit | [Phase 8 report](docs/phase-8-report.md) |
+| Recovery | Point-in-time restore serving again in 38.5 s; a crash right after it holds and pays nothing twice | [restore](docs/benchmarks/restore.md) |
+| Start | One `docker compose up -d --wait`, about 100 s cold on a 4-vCPU runner; the smoke test then makes 106 calls as every persona | [cold start](docs/benchmarks/cold-start.md), [smoke test](docs/smoke-test.md) |
+
+## Bugs it caught in itself
+
+Load tests, chaos experiments and reviews found these before any user could. Each fix has a regression test.
+
+- **Payments capped at 40 a second.** The payment relay sent one batch of 20 every 500 ms while the gateway accepted
+  bookings five times faster; one load run left 87,265 bookings waiting to be paid. The relay now keeps going while
+  batches come back full, and the knee counts a rate only if payment keeps up.
+  ([ADR 0045](docs/adr/0045-load-soak-and-chaos.md))
+- **A restore that brought money back.** A crash soon after a point-in-time restore replayed history the restore had
+  undone, and ten shipments ended up holding money twice. A restored database now reports healthy only once its new
+  timeline is archived and backed up, and the worst case is a test.
+  ([ADR 0046](docs/adr/0046-point-in-time-recovery.md))
+- **A superuser password in every service.** Migrations ran inside each service as the database superuser, so a
+  compromised service could drop the ledger's triggers. Migrations now run in a one-shot container as an owner without
+  superuser rights, and CI fails if a running service can reach that password.
+  ([ADR 0048](docs/adr/0048-migrations-apart-from-the-services.md))
+- **A 500 during a node drain.** A drain experiment on Kubernetes failed 1 booking in 1,442. The likely cause: the
+  gateway's pool limited how long a connection sat idle, not how long it lived, so a busy one outlasted a stopping
+  pod. Connections now live 15 s against a 25 s shutdown, and a dropped one answers 502 with a resend on the same
+  `Idempotency-Key`.
+  ([ADR 0049](docs/adr/0049-a-bounded-connection-pool-at-the-edge.md))
+- **Security events silently dropped.** A field logged twice made the log encoder throw, and every 401 and 403 event
+  vanished without failing anything. Tests now fail on any logging error.
+
+## Where to start reading
+
+1. [Architecture](#architecture) and the [ADR index](docs/adr/README.md): every non-obvious decision: its context,
+   what was decided and what it costs.
+2. The ledger: [ADR 0004](docs/adr/0004-double-entry-append-only-ledger.md), then `banking-service`.
+3. The payment saga: [ADR 0012](docs/adr/0012-shipment-payment-saga.md), then `logistics-service`'s payment package.
+4. [Threat model](docs/threat-model.md) and [Phase 8 report](docs/phase-8-report.md).
+5. [Quickstart](#quickstart) to run it on a laptop: Docker only.
+
+The sections below go phase by phase, newest first.
 
 ## Architecture
 
