@@ -67,7 +67,19 @@ pkill -f "port-forward svc/api-gateway" 2> /dev/null || true
     sleep 1
   done ) > "$OUT/port-forward.log" 2>&1 &
 forward=$!
-trap 'kill "$forward" 2> /dev/null || true; pkill -f "port-forward svc/api-gateway" 2> /dev/null || true' EXIT
+# The warnings and errors of every gateway and service pod, followed while it lives: an evicted pod's log goes with it.
+mkdir -p "$OUT/logs"
+( declare -A followed
+  while true; do
+    for pod in $(kubectl -n "$NS" get pods --field-selector=status.phase=Running -o name         -l 'app.kubernetes.io/name in (api-gateway,logistics-service,banking-service,notification-service)' || true); do
+      [[ -z "${followed[$pod]:-}" ]] || continue
+      followed[$pod]=1
+      ( kubectl -n "$NS" logs -f --tail=-1 "$pod" 2> /dev/null | grep --line-buffered -E '"(WARN|ERROR)"'           > "$OUT/logs/${pod#pod/}.log" || true ) &
+    done
+    sleep 5
+  done ) 2> /dev/null &
+follow=$!
+trap 'kill "$forward" "$follow" 2> /dev/null || true; pkill -f "kubectl -n $NS logs -f" 2> /dev/null || true; pkill -f "port-forward svc/api-gateway" 2> /dev/null || true' EXIT
 for _ in $(seq 1 60); do curl -sk -o /dev/null https://127.0.0.1:8080 && break; sleep 1; done
 
 log "the auditor on Kubernetes, topics included"
