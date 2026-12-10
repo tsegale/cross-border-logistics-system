@@ -7,7 +7,7 @@ settles through an internal double-entry ledger with accounts in `NAD`, `ZAR` an
 Java 21, Spring Boot 4.2, Spring Cloud Gateway, PostgreSQL 17, Kafka, Docker, Kubernetes on AWS. Built in phases; each phase ships
 with tests, CI, architecture decision records and measured numbers.
 
-> **Status:** Phase 8 (cloud deployment), in progress: OpenTofu for AWS in three zones, EKS with Karpenter on Graviton, Multi-AZ RDS, Strimzi Kafka, Valkey, Argo CD with signed-image admission, locked cross-region backups and keyless CI/CD; built and tested on kind, staging not yet applied. Phase 7 (hardening): TLS on every hop with mutual TLS between services, least-privilege database roles and containers, bounded inputs, a pinned and signed supply chain, an invariant auditor, point-in-time recovery, and the stack's knee, a two-hour soak and eight chaos experiments measured on hosted runners. Phase 6 brought real-world data; Phase 5 observability; Phase 4 events; Phase 3 identity; Phase 2 the payment saga; Phase 1 the ledger and shipments.
+> **Status:** Phase 8 (cloud deployment): done, cloud sessions pending. OpenTofu for AWS in three zones, EKS with Karpenter on Graviton, Multi-AZ RDS, Strimzi Kafka, Valkey, Argo CD with signed-image admission, locked cross-region backups and keyless CI/CD. The infrastructure is planned and scanned in CI, and the charts run on kind on every pull request, with section 5's experiments; the sessions that measure it on AWS are planned for one week and not yet run ([report](docs/phase-8-report.md)). Phase 7 (hardening): TLS on every hop with mutual TLS between services, least-privilege database roles and containers, bounded inputs, a pinned and signed supply chain, an invariant auditor, point-in-time recovery, and the stack's knee, a two-hour soak and eight chaos experiments measured on hosted runners. Phase 6 brought real-world data; Phase 5 observability; Phase 4 events; Phase 3 identity; Phase 2 the payment saga; Phase 1 the ledger and shipments.
 
 ## Architecture
 
@@ -68,7 +68,7 @@ and backups that an attacker who owns the account cannot delete. The laptop stac
 ```
 
 - **Infrastructure as code** (ADRs 0050 to 0057). OpenTofu 1.13 in modules (network, EKS, RDS, Valkey, edge, backup,
-  KMS, alarms, budget), state in a versioned, KMS-encrypted S3 bucket with OpenTofu's own state encryption on top.
+  KMS, alarms) and three roots (bootstrap, the standing root, staging), state in a versioned, KMS-encrypted S3 bucket with OpenTofu's own state encryption on top.
   Every generated password is ephemeral and written through write-only arguments, so it reaches Secrets Manager and
   never the state or a plan; CI fails a plan whose state holds one (ADR 0064).
 - **No single point of failure** in the request path: two or more replicas of everything, spread over the three
@@ -97,12 +97,19 @@ and backups that an attacker who owns the account cannot delete. The laptop stac
   plan and the cost difference.
 - **Observability as on the laptop** (ADR 0065): the same rules, promtool tests and dashboards, in the cluster;
   CloudWatch alarms for what only AWS sees.
+- **Failure in the cloud, ready to run** ([cloud-sessions.md](docs/chaos/cloud-sessions.md)): the laptop's chaos
+  method against Kubernetes and AWS (a zone lost, RDS and Valkey failovers, a broker, a Keycloak pod, drained nodes,
+  KEDA, a point-in-time restore), the knee as a Job inside the cluster, and a runner that takes a session from the
+  bring-up to the leftover check in a fixed order. Every experiment has a dry run; the pod and node faults run on kind
+  in CI on every pull request. The loss of the region is a runbook ([region-loss.md](docs/runbooks/region-loss.md)).
 
-What is measured so far, all on a GitHub-hosted ubuntu-24.04 runner in the "Charts on kind" job (run 47971528611): the
+What is measured so far, all on GitHub-hosted ubuntu-24.04 runners. In the "Charts on kind" job (run 47971528611): the
 charts install on kind and the smoke test passes (106 calls); three services rolled in turn under 4 bookings a second
 for 4 minutes, 961 bookings accepted and none failed, every outbox drained and the invariant audit clean; the
 admission policy admits the promoted image by digest and refuses it by tag or with another workflow's signature; KEDA
-reads the lag of every topic notification consumes. Left up, staging would cost about 1,224 USD a month by AWS's price
+reads the lag of every topic notification consumes. In the "Section 5's experiments on kind" job (run 48520647863), a
+Keycloak pod killed, a Kafka broker killed and its node drained, three services rolled, a node drained during a rollout
+and a paused consumer each failed no booking and ended with a clean audit. Left up, staging would cost about 1,224 USD a month by AWS's price
 list (about 1.68 USD an hour; [cloud-cost.md](docs/benchmarks/cloud-cost.md)), so it runs in sessions planned in
 [cloud-sessions.md](docs/chaos/cloud-sessions.md). No session has run yet, so the cloud chaos runs, the knee on EKS,
 the RDS restore and the time to bring staging up and down ([cloud-up-down.md](docs/benchmarks/cloud-up-down.md)) are
@@ -725,7 +732,7 @@ Integration tests start their own PostgreSQL 17 in Testcontainers, so Docker mus
 | 5 | Observability: OpenTelemetry traces, metrics and logs, Grafana dashboards, SLOs and alerts | Done |
 | 6 | Real-world data: ECB reference rates, duties and import VAT with the EPA preference, DCSA carrier tracking, UN/LOCODE | Done |
 | 7 | Hardening: TLS and mTLS, least privilege, bounded inputs, signed supply chain, invariant auditor, point-in-time recovery, load, soak and chaos | Done |
-| 8 | Cloud deployment: OpenTofu on AWS in three zones, EKS, Multi-AZ RDS, Strimzi Kafka, Valkey, Argo CD, signed-image admission, Secrets Manager, locked cross-region backups, OIDC CI/CD | In progress |
+| 8 | Cloud deployment: OpenTofu on AWS in three zones, EKS, Multi-AZ RDS, Strimzi Kafka, Valkey, Argo CD, signed-image admission, Secrets Manager, locked cross-region backups, OIDC CI/CD | Done, cloud sessions pending: the infrastructure is planned and scanned in CI, the charts run on kind on every pull request ([report](docs/phase-8-report.md)) |
 
 ## Repository layout
 
