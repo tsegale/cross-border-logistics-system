@@ -54,9 +54,31 @@ COPY <<'SETTINGS' /usr/share/maven/conf/settings.xml
   </activeProfiles>
 </settings>
 SETTINGS
+# The mirror under Central's own id, so what either one served counts as Central's in the local repository.
+COPY <<'MIRROR' /usr/share/maven/conf/mirror.xml
+<settings xmlns="http://maven.apache.org/SETTINGS/1.2.0">
+  <mirrors>
+    <mirror>
+      <id>central</id>
+      <mirrorOf>central</mirrorOf>
+      <url>https://maven-central.storage-download.googleapis.com/maven2/</url>
+    </mirror>
+  </mirrors>
+</settings>
+MIRROR
 COPY pom.xml .
 # One Maven cache per service: compose builds them in parallel, and parallel writers to one cache can collide.
-RUN --mount=type=cache,id=m2-api-gateway,target=/root/.m2 mvn -B -q dependency:go-offline
+# Normally under a minute, but on some CI runners it stalled for as long as it was let (2026-12-09), the next attempt
+# from Maven Central too. So each attempt has 5 minutes, then prints the JVM's threads (SIGQUIT) and is killed; what it
+# downloaded stays in the cache, and the next attempts ask Google's mirror in Central's place.
+RUN --mount=type=cache,id=m2-api-gateway,target=/root/.m2 \
+    settings=""; \
+    for attempt in 1 2 3 4; do \
+      timeout -s QUIT -k 5 300 mvn -B -q $settings dependency:go-offline && exit 0; \
+      echo "dependency:go-offline: attempt $attempt failed or took over 5 minutes"; \
+      settings="-s /usr/share/maven/conf/mirror.xml"; \
+    done; \
+    exit 1
 COPY src ./src
 RUN --mount=type=cache,id=m2-api-gateway,target=/root/.m2 mvn -B -q package -DskipTests \
  && java -Djarmode=tools -jar target/*.jar extract --layers --launcher --destination target/extracted
