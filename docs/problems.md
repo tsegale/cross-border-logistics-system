@@ -129,7 +129,7 @@ carries the request's `requestId` (also in the `X-Request-Id` header).
 | `https://freightflow.dev/problems/method-not-allowed` | `405 Method Not Allowed` | Method not allowed | The route does not accept the method |
 | `https://freightflow.dev/problems/request-too-large` | `413 Content Too Large` | Request too large | Body over 1 MB, by `Content-Length` or while reading a chunked body |
 | `https://freightflow.dev/problems/invalid-request` | `4xx` | (reason phrase) | Any other client error the gateway raises itself |
-| `https://freightflow.dev/problems/upstream-error` | `502 Bad Gateway` | Bad gateway | The service answered with an invalid response |
+| `https://freightflow.dev/problems/upstream-error` | `502 Bad Gateway` | Bad gateway | The service answered with an invalid response, or closed the connection without one. In the second case a request that changes data may still have been applied: resend it with the same `Idempotency-Key` |
 | `https://freightflow.dev/problems/upstream-unavailable` | `503 Service Unavailable` (`Retry-After: 5`) | Service unavailable | The service cannot be reached (connection refused, unknown host, connect timeout) |
 | `https://freightflow.dev/problems/upstream-busy` | `503 Service Unavailable` (`Retry-After: 1`) | Service busy | Every connection to the service was busy for the pool's 1 s acquire timeout (ADR 0049). The request was not sent: retrying it cannot apply anything twice |
 | `https://freightflow.dev/problems/upstream-timeout` | `504 Gateway Timeout` | Upstream timeout | No answer within the route's 15 s response timeout. A request that changes data may still have been applied: resend it with the same `Idempotency-Key` |
