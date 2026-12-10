@@ -81,31 +81,25 @@ def cordon(ops: Ops, node: str, on: bool) -> None:
     ops.kubectl("cordon" if on else "uncordon", node)
 
 
-# kind's stand-ins for RDS are single pods on node-local volumes: a drain that evicted one would take its database
-# away until the node came back, which RDS on staging never does. No pod on staging has the label.
-STAND_IN = "freightflow.dev/stand-in!=true"
+# What a drain leaves in place. kind's stand-ins for RDS are single pods on node-local volumes: evicting one would take
+# its database away until the node came back, which RDS on staging never does (no pod there has the label). And the
+# load generator, which measures the fault and is not part of the system: its Job would end with its pod.
+DRAINED = "freightflow.dev/stand-in!=true,freightflow.dev/purpose!=load-generator"
 
 
 def drain(ops: Ops, node: str) -> None:
     # PodDisruptionBudgets hold: one pod of each workload at a time (maxUnavailable 1).
-    ops.kubectl("drain", node, "--ignore-daemonsets", "--delete-emptydir-data", f"--pod-selector={STAND_IN}",
+    ops.kubectl("drain", node, "--ignore-daemonsets", "--delete-emptydir-data", f"--pod-selector={DRAINED}",
                 "--timeout=600s", timeout=660)
 
 
 def pick_node(ops: Ops, selector: str) -> str:
-    """A node that runs a pod of `selector`, preferring one without the load generator (its Job would fail with
-    it) or a single-pod stand-in database (kind's, whose volume is on that node)."""
-    out = ops.kubectl("-n", NAMESPACE, "get", "pods", "-o",
-                      "jsonpath={range .items[*]}{.spec.nodeName} {.metadata.name} "
-                      "{.metadata.labels.app\\.kubernetes\\.io/name}{\"\\n\"}{end}",
-                      dry="node-a logistics-service-1 logistics-service\nnode-b knee-1 load-generator")
-    rows = [line.split() for line in out.splitlines() if len(line.split()) == 3]
-    candidates = sorted({node for node, _, name in rows if name == selector.split("=", 1)[1]})
-    avoid = {node for node, pod, name in rows if name == "load-generator" or pod.endswith("-db-0")}
-    preferred = [node for node in candidates if node not in avoid]
-    if not (preferred or candidates):
+    """A node with a running pod of `selector` (a migrate Job's completed pod has the same name label)."""
+    nodes = ops.kubectl("-n", NAMESPACE, "get", "pods", "-l", selector, "--field-selector=status.phase=Running", "-o",
+                        "jsonpath={.items[*].spec.nodeName}", dry="node-a node-b").split()
+    if not nodes:
         raise RuntimeError(f"no node runs {selector}")
-    return (preferred or candidates)[0]
+    return sorted(nodes)[0]
 
 
 def load_result(data: dict, rate: int) -> dict:
