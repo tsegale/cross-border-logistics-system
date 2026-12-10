@@ -53,6 +53,9 @@ env:
   FREIGHTFLOW_INVARIANTS_INTERVAL: 24h
   FREIGHTFLOW_CLOCK_OFFSET: 0s
   KAFKA_USERNAME: banking
+  # The topics the service declares: three brokers, two in sync to write (ADR 0054). The service's default is the
+  # laptop's one broker.
+  KAFKA_REPLICATION_FACTOR: "3"
   FX_MAX_AGE_WORKING_DAYS: "2"
   FX_REFRESH_INTERVAL: 15m
   # Set per environment:

@@ -47,6 +47,9 @@ env:
   BANKING_SERVICE_URI: https://banking-service:8081
   FREIGHTFLOW_CLOCK_OFFSET: 0s
   KAFKA_USERNAME: logistics
+  # The topics the service declares: three brokers, two in sync to write (ADR 0054). The service's default is the
+  # laptop's one broker.
+  KAFKA_REPLICATION_FACTOR: "3"
   DCSA_KALAHARI_MODE: PUSH
   DCSA_SSL_BUNDLE: internal
   # Set per environment:

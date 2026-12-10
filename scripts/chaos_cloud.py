@@ -284,10 +284,25 @@ def valkey_primary_lost(fault: Fault) -> dict:
             "promoted_seconds": round(promoted or (time.monotonic() - started))}
 
 
+def under_replicated(described: str) -> list[str]:
+    """The topics of `kafka-topics.sh --describe` without three replicas and two in sync to write (ADR 0054)."""
+    topics = [line for line in described.splitlines() if line.startswith("Topic: freightflow.")
+              and "ReplicationFactor:" in line]
+    if not topics:
+        raise RuntimeError("no freightflow topic described")
+    return [line.split()[1] for line in topics
+            if line.split("ReplicationFactor:", 1)[1].split()[0] != "3" or "min.insync.replicas=2" not in line]
+
+
 def kafka_broker_lost(fault: Fault, hold: int = 120) -> dict:
     """A broker's pod killed, then its node drained and held cordoned: every topic stays writable (minimum in-sync
     replicas 2 of 3), events wait at most seconds in the outboxes, and the auditor finds them in order."""
     ops = fault.ops
+    if not ops.dry_run:
+        wrong = under_replicated(cluster.kafka("/opt/kafka/bin/kafka-topics.sh --bootstrap-server {bootstrap} "
+                                               "--command-config {config} --describe", user="monitoring"))
+        if wrong:
+            raise RuntimeError(f"not three replicas with two in sync: {', '.join(wrong)}")
     brokers = ops.ready_pods(f"strimzi.io/cluster={cluster.KAFKA_CLUSTER},strimzi.io/broker-role=true")
     victim = sorted(brokers)[-1]
     age = lambda: float(cluster.count("logistics", OUTBOX_AGE))  # noqa: E731

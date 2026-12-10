@@ -55,6 +55,9 @@ tls:
 env:
   SPRING_PROFILES_ACTIVE: default
   KAFKA_USERNAME: notification
+  # The topics the service declares: three brokers, two in sync to write (ADR 0054). The service's default is the
+  # laptop's one broker.
+  KAFKA_REPLICATION_FACTOR: "3"
   SMTP_STARTTLS: "true"
   SMTP_USERNAME: freightflow
   # Set per environment:
