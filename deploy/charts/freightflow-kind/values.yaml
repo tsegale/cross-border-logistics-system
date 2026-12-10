@@ -5,10 +5,11 @@ images:
   mailpit: axllent/mailpit:v1.34.0@sha256:23a2ef85bc50853ab3093645d1d64679afd8887e89da5e48a88940c172591a4e
   python: python:3.15.2-alpine@sha256:0f9552bb28711333da16915ec146f5e6bb44a7fdac9ced15dc17c2e0206346dd
 
-# One PostgreSQL per database (database per service), as compose's *-db containers.
+# One PostgreSQL per database (database per service), as compose's *-db containers. banking's and logistics' have twice
+# compose's memory: a rollout connects three pods' pools of 16 at once, where compose has one service.
 databases:
-  banking: { owner: banking, client: banking-service, memory: 192Mi, sharedBuffers: 48MB }
-  logistics: { owner: logistics, client: logistics-service, memory: 192Mi, sharedBuffers: 48MB }
+  banking: { owner: banking, client: banking-service, memory: 384Mi, sharedBuffers: 48MB }
+  logistics: { owner: logistics, client: logistics-service, memory: 384Mi, sharedBuffers: 48MB }
   notification: { owner: notification, client: notification-service, memory: 128Mi, sharedBuffers: 32MB }
   # The Keycloak Operator's pods, the servers and the realm import Job's alike.
   keycloak: { owner: keycloak, clientLabels: { app.kubernetes.io/instance: keycloak, app.kubernetes.io/managed-by: keycloak-operator }, memory: 128Mi, sharedBuffers: 32MB }
