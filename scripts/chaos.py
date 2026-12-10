@@ -84,6 +84,18 @@ class Attempt:
     error: str | None = None
 
 
+def refusal(error: BaseException) -> str:
+    """Why a booking failed: the status and the problem's type (docs/problems.md), since a 503 alone does not say whether
+    the gateway, its rate limiter, the issuer or a database refused."""
+    if not isinstance(error, urllib.error.HTTPError):
+        return type(error).__name__
+    try:
+        problem = str(json.loads(error.read())["type"]).rsplit("/", 1)[-1]
+    except (OSError, ValueError, KeyError, TypeError):  # no body, or not a problem document
+        problem = error.reason
+    return f"{error.code} {problem}"
+
+
 @dataclass(eq=False)  # a thread is kept in a WeakSet, so it must stay hashable
 class Traffic(threading.Thread):
     """A customer booking a shipment every second, as the steady state."""
@@ -106,7 +118,7 @@ class Traffic(threading.Thread):
                 self.attempts.append(Attempt(time.time(), True, time.monotonic() - started, tracking))
             # SystemExit too: keycloak_token raises it when Keycloak refuses, and the thread must outlive that.
             except (Exception, SystemExit) as error:  # noqa: BLE001 every failure is counted with its reason
-                reason = f"{error.code} {error.reason}" if isinstance(error, urllib.error.HTTPError) else type(error).__name__
+                reason = refusal(error)
                 harness.TOKENS.forget("customer-hanseatic-imports")
                 self.attempts.append(Attempt(time.time(), False, time.monotonic() - started, error=reason))
             self.halt.wait(max(0.0, 1.0 - (time.monotonic() - started)))

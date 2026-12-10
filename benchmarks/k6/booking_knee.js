@@ -49,6 +49,14 @@ const failedOther = new Counter('bookings_failed_other');
 // The gateway's 503s: refused by its upstream pool (ADR 0049) or the service unreachable.
 const refusedBusy = new Counter('bookings_refused_upstream_busy');
 
+// Failed bookings by problem type (docs/problems.md): a 503 alone does not say whether the gateway, its rate limiter,
+// the issuer or a database refused.
+const PROBLEMS = ['upstream-unavailable', 'upstream-busy', 'upstream-timeout', 'upstream-error',
+  'rate-limiter-unavailable', 'issuer-unavailable', 'database-unavailable', 'lock-timeout', 'internal-error'];
+const problemBy = Object.fromEntries(
+  PROBLEMS.map((slug) => [slug, new Counter(`bookings_problem_${slug.replace(/-/g, '_')}`)]));
+const problemOther = new Counter('bookings_problem_other');
+
 function post(path, body, headers) {
   return http.post(`${BASE_URL}${path}`, JSON.stringify(body), { headers: { ...JSON_HEADERS, ...headers } });
 }
@@ -94,6 +102,8 @@ export default function (data) {
   } else {
     failed.add(1);
     (failedBy[res.status] || failedOther).add(1);
+    const problem = /\/problems\/([a-z-]+)/.exec(String(res.body));
+    ((problem && problemBy[problem[1]]) || problemOther).add(1);
     if (res.status === 503 && String(res.body).includes('/problems/upstream-busy')) {
       refusedBusy.add(1);
     }
