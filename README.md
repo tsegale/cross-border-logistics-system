@@ -107,10 +107,13 @@ What is measured so far, all on GitHub-hosted ubuntu-24.04 runners. In the "Char
 charts install on kind and the smoke test passes (106 calls); three services rolled in turn under 4 bookings a second
 for 4 minutes, 961 bookings accepted and none failed, every outbox drained and the invariant audit clean; the
 admission policy admits the promoted image by digest and refuses it by tag or with another workflow's signature; KEDA
-reads the lag of every topic notification consumes. In the "Section 5's experiments on kind" job (run 48520647863), a
+reads the lag of every topic notification consumes. In the "Section 5's experiments on kind" job (run 48548972786), a
 Keycloak pod killed, a Kafka broker killed and its node drained, three services rolled, a node drained during a rollout
-and a paused consumer each failed no booking and ended with a clean audit. Left up, staging would cost about 1,224 USD a month by AWS's price
-list (about 1.68 USD an hour; [cloud-cost.md](docs/benchmarks/cloud-cost.md)), so it runs in sessions planned in
+and a paused consumer each ended with every accepted booking settled and a clean audit. None of the 2,884 bookings made
+inside the cluster during the rollout and the drain failed; one of 1,514 from outside did, when the test's port-forward
+lost its gateway pod. Earlier runs did fail bookings in the drain, and [the report](docs/phase-8-report.md) says how
+many and what changed. Left up, staging would cost about 1,224 USD a month by AWS's price list (about 1.68 USD an hour;
+[cloud-cost.md](docs/benchmarks/cloud-cost.md)), so it runs in sessions planned in
 [cloud-sessions.md](docs/chaos/cloud-sessions.md). No session has run yet, so the cloud chaos runs, the knee on EKS,
 the RDS restore and the time to bring staging up and down ([cloud-up-down.md](docs/benchmarks/cloud-up-down.md)) are
 still to be measured. From an empty AWS account to a running system and back: [docs/deployment.md](docs/deployment.md).

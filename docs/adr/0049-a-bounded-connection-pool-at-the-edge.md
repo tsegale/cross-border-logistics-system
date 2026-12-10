@@ -47,7 +47,8 @@ handshakes, so logistics slowed further, and every connection and waiting reques
   `GatewayProblemHandlerTest` got from such a close; that run kept no logs, so the cause is inferred. A stopping
   service pod now serves for 25 s (`preStopSeconds`), longer than any connection lives. A close without an answer is
   now 502 `upstream-error`, which asks for a resend with the same `Idempotency-Key`. The cost is at most 64 handshakes
-  every 15 s per service and gateway; the knee has not been measured again with it.
+  every 15 s per service and gateway; the knee has not been measured again with it. The same drain in the next run
+  (48548972786) failed none of 1,442.
 - **Pool metrics on** (`reactor.netty.connection.provider.*`): active, idle and pending connections per service.
 
 ## Measured

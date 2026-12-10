@@ -26,7 +26,7 @@ Dated 2026-12-10. Each number names where it was measured; an estimate is called
 | notification-service's memory (section 0) | Live data does not grow over a 2-hour soak; the committed heap grows toward its maximum | Intel Xeon 6975P-C, 4 vCPUs, run 46926267431 (docs/benchmarks/soak.md) |
 | A restore cannot take traffic early (section 0) | Point-in-time RTO 38.5 s; a crash right after the restore brought back none of the 10 rolled-back holds | Intel Xeon 6975P-C, run 46898560111 (docs/benchmarks/restore.md) |
 | The charts on kind | Installed with every image by digest; the smoke test passes (106 calls); three services rolled in turn under 4 bookings a second for 4 minutes: 961 accepted, none failed, outboxes drained, audit clean; admission refuses a tag or another workflow's signature; KEDA reads every lag | ubuntu-24.04 hosted runner, "Charts on kind" job, run 47971528611 |
-| Section 5's faults on kind | See "Section 5's tooling on kind" below | ubuntu-24.04 hosted runner, "Section 5's experiments on kind" job, run 48520647863 |
+| Section 5's faults on kind | See "Section 5's tooling on kind" below | ubuntu-24.04 hosted runner, "Section 5's experiments on kind" job, run 48548972786 |
 
 **Cost: an estimate, not a measurement.** From AWS's price list for eu-central-1 (queried 2026-12-07): 1,224.36 USD a
 month as built if left up, about 1.68 USD an hour; 710.08 USD scaled down, recorded as an option only; the standing
@@ -35,23 +35,36 @@ Cost Explorer's figures go in that file after each session.
 
 ### Section 5's tooling on kind
 
-Run 48520647863, a GitHub-hosted ubuntu-24.04 runner, one run of each. The steady state is one booking a second through
-a port-forward; the two rollouts add 4 a second from inside the cluster. Every booking settled and every audit passed.
+Run 48548972786, a GitHub-hosted ubuntu-24.04 runner, one run of each. The steady state is one booking a second through
+a port-forward; the two rollouts add 4 a second from inside the cluster. Every accepted booking settled and every audit
+passed.
 
 | Experiment | Bookings accepted in the fault | Load inside the cluster | Also measured |
 | --- | --- | --- | --- |
 | A Keycloak pod killed | 26 of 26 | | 11 tokens issued, none refused; the pod replaced in 26 s |
-| A Kafka broker killed, then its node drained and held 120 s | 517 of 517 | | No event found waiting a second or more in logistics' outbox, sampled every 5 s |
-| Three services rolled in turn | 348 of 348 | 1,442 accepted, none failed | logistics 37 s, banking 40 s, notification 13 s |
-| A node drained while logistics rolled | 349 of 349 | 1,441 accepted, none failed | The node drained in 14 s |
-| notification's consumer paused, then resumed | 178 of 178 | | 662 events waiting, gone in 46 s; one replica to two, kind's most |
+| A Kafka broker killed, then its node drained and held 120 s | 546 of 547 | | No event found waiting a second or more in logistics' outbox, sampled every 5 s |
+| Three services rolled in turn | 353 of 353 | 1,442 accepted, none failed | logistics 59 s, banking 80 s, notification 17 s |
+| A node drained while logistics rolled | 343 of 343 | 1,442 accepted, none failed | The node drained in 30 s; p95 from outside 1.26 s, against 0.08 s before the fault; at most 46 bookings awaiting payment |
+| notification's consumer paused, then resumed | 245 of 245 | | 690 events waiting, gone in 88 s; one replica to two, kind's most |
 
-The knee's Job at 4 bookings a second for 30 s: 121 accepted, none failed, p95 33.0 ms. That shows the Job works; it is
-not a knee. The run before it (48511145566) failed 12 of 1,441 bookings inside the cluster in the drain: kind's logistics
-database stopped, most likely out of memory (its state was not kept). It has twice the memory since, and a restart now
-fails the test. Staging uses RDS there.
+The one failed booking never reached the cluster: the port-forward lost its gateway pod to the drain at 13:08:01 and was
+back a second later, and the booking failed to connect at that moment. The knee's Job at 4 bookings a second for 30 s:
+120 accepted, none failed, p95 73.8 ms. That shows the Job works; it is not a knee.
 
-Running the faults on kind found three defects in the charts that staging would have had as well:
+**The drain failed bookings in three of the four runs before this one.** Inside the cluster:
+
+| Run | Failed | Cause | Since |
+| --- | --- | --- | --- |
+| 48511145566 | 12 of 1,441 (11 as 503, one as 500) | kind's logistics database stopped, most likely out of memory; its state was not kept | Twice the memory; a stand-in that restarts fails the test |
+| 48520647863 | None of 1,441 | | |
+| 48529619803 | 92 of 1,441, all 503, over about 20 s | Most likely the drain evicting kind's only Redis; no logs were kept | Drains leave the stand-ins alone; a booking failed inside the cluster fails the test |
+| 48539623383 | 1 of 1,442 (500) | The gateway's connection to a stopping pod, below; inferred, no logs were kept | Fixed in the gateway and the charts; the services' warnings are kept |
+
+Staging has RDS and a replicated Valkey where kind has one pod of each. One clean run since the last fix does not prove
+that a failure as rare as 1 in 1,442 is gone; the test runs on every pull request and fails if one comes back.
+
+Running the faults on kind found four defects that staging would have had as well, three in the charts and one in the
+gateway:
 
 - **Every event topic had one replica.** The charts never set `KAFKA_REPLICATION_FACTOR`, so the services declared
   their topics with the laptop's default of 1 on a cluster of three brokers. With one broker drained, events waited up
@@ -62,11 +75,16 @@ Running the faults on kind found three defects in the charts that staging would 
 - **A drain during a rollout deadlocked it.** The zone spread counted the old ReplicaSet's pods, and the cordoned node
   as an empty zone, so no node would take the new pod. Each ReplicaSet now spreads on its own and cordoned nodes do
   not count (`matchLabelKeys`, `nodeTaintsPolicy: Honor`).
+- **The gateway could send a booking to a pod that was closing.** Its pool limited how long a connection sat idle, not
+  how long it lived, so a busy one outlasted the pod's shutdown delay. A connection now lives at most 15 s and a
+  stopping service pod serves for 25 s. A close without an answer is a 502 that asks for a resend with the same
+  `Idempotency-Key`, no longer a 500 (ADR 0049). The knee has not been measured again with it.
 
 And five in the tooling, which would have cost paid time in a session: a dry run that deleted `secrets/keycloak.env`;
 load that outlived its 5-minute tokens; an auditor that gave up when the broker it had picked was gone; two Kafka tools
-at once killed in a broker's container; and a drain that evicted its own load generator. Two more were in the kind test
-alone: it passed although a fault had failed, and its port-forward did not come back once its gateway pod was evicted.
+at once killed in a broker's container; and a drain that evicted its own load generator. Three more were in the kind
+test alone: it passed although a fault had failed, its port-forward did not come back once its gateway pod was evicted,
+and it passed although bookings had failed inside the cluster.
 
 ## The done-when, criterion by criterion
 
