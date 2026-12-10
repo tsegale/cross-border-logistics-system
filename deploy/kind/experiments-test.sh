@@ -10,9 +10,10 @@
 #   3. The invariant auditor on Kubernetes, the topics read in a broker pod as the `auditor` KafkaUser.
 #   4. The pod and node faults: keycloak-pod-lost, kafka-broker-lost, rollout-under-load,
 #      node-drained-during-rollout, keda-scale-up; each must end with the auditor passing and every booking settled
-#      (chaos.py's exit code), and with its fault having happened as written. Their failed requests are reported, not asserted: on kind the stand-in databases are
-#      single pods on node-local volumes, which the drains leave in place (labelled freightflow.dev/stand-in, as RDS
-#      is off the nodes on staging), and the steady state reaches the gateway through a port-forward to one pod. On
+#      (chaos.py's exit code), with its fault having happened as written and no stand-in database restarted. Their
+#      failed requests are reported, not asserted: on kind the stand-in databases are single pods on node-local
+#      volumes, which the drains leave in place (labelled freightflow.dev/stand-in, as RDS is off the nodes on
+#      staging), and the steady state reaches the gateway through a port-forward to one pod. On
 #      staging the done-when is asserted from the results.
 #   5. scripts/cloud_knee.py --target kind at 4 bookings a second for 30 s: the Job, its network policies, the summary
 #      read back from its log, the drain.
@@ -82,7 +83,13 @@ state() {
   } > "$OUT/$1-state.txt" 2>&1 || true
 }
 
+# The stand-in databases' restarts: one that restarts during an experiment fails bookings the fault did not.
+standins() {
+  kubectl -n "$NS" get pods -l freightflow.dev/stand-in=true --no-headers -o custom-columns='NAME:.metadata.name,RESTARTS:.status.containerStatuses[0].restartCount,LAST:.status.containerStatuses[0].lastState.terminated.reason,EXIT:.status.containerStatuses[0].lastState.terminated.exitCode,AT:.status.containerStatuses[0].lastState.terminated.finishedAt'
+}
+
 failed=0
+restarts="$(standins)"
 for name in keycloak-pod-lost kafka-broker-lost rollout-under-load node-drained-during-rollout keda-scale-up; do
   log "experiment ${name}"
   if ! python3 "$ROOT/scripts/chaos.py" --target kind "$name" --json "$OUT/${name}.json" > "$OUT/${name}.log" 2>&1; then
@@ -94,6 +101,11 @@ for name in keycloak-pod-lost kafka-broker-lost rollout-under-load node-drained-
     # The fault itself did not happen as written: the audit passing proves nothing.
     log "FAIL ${name}: its fault failed"; grep -m 3 "the fault failed" "$OUT/${name}.log" | cut -c1-400; failed=1
     state "$name"
+  fi
+  now="$(standins)"
+  if [[ "$now" != "$restarts" ]]; then
+    log "FAIL ${name}: a stand-in database restarted during it"; echo "$now"; failed=1; state "$name"
+    restarts="$now"
   fi
 done
 
@@ -107,8 +119,8 @@ import json, sys
 from pathlib import Path
 out = Path(sys.argv[1])
 print("## Section 5's experiments on kind\n")
-print("| Experiment | Fault | Bookings in the fault (ok of tried) | Recovered after (s) | In-cluster load failed | Audit |")
-print("| --- | --- | ---: | ---: | ---: | --- |")
+print("| Experiment | Fault | Bookings in the fault (ok of tried) | Recovered after (s) | In-cluster load failed | Oldest unpublished event (s) | Audit |")
+print("| --- | --- | ---: | ---: | ---: | ---: | --- |")
 for path in sorted(out.glob("*.json")):
     result = json.loads(path.read_text())
     if "experiment" not in result:
@@ -117,6 +129,7 @@ for path in sorted(out.glob("*.json")):
     load = result.get("measured", {}).get("load", {})
     print(f"| {result['experiment']} | {result['fault'][:90]} | {during['succeeded']} of {during['attempts']} | "
           f"{result['recovered_seconds_after_fault']} | {load.get('failed', '')} | "
+          f"{result.get('measured', {}).get('outbox_oldest_unpublished_peak_seconds', '')} | "
           f"{'passed' if result['invariants_hold'] else 'FAILED'} |")
 knee = out / "knee" / "knee.md"
 if knee.exists():
