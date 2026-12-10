@@ -59,9 +59,13 @@ kubectl -n "$NS" rollout status statefulset/keycloak --timeout=15m
 "$ROOT/deploy/kind/keda-test.sh"
 
 # The gateway through a port-forward that comes back when its pod goes (a drain, a rollout): the steady state and the
-# tokens use it.
+# tokens use it. kubectl exits with 1 when its pod goes, which under `set -e` would end the loop, not the round.
 pkill -f "port-forward svc/api-gateway" 2> /dev/null || true
-( while true; do kubectl -n "$NS" port-forward svc/api-gateway 8080:8080 > /dev/null 2>&1; sleep 1; done ) &
+( while true; do
+    log "port-forward started"
+    kubectl -n "$NS" port-forward svc/api-gateway 8080:8080 2>&1 > /dev/null || log "port-forward ended with $?"
+    sleep 1
+  done ) > "$OUT/port-forward.log" 2>&1 &
 forward=$!
 trap 'kill "$forward" 2> /dev/null || true; pkill -f "port-forward svc/api-gateway" 2> /dev/null || true' EXIT
 for _ in $(seq 1 60); do curl -sk -o /dev/null https://127.0.0.1:8080 && break; sleep 1; done
@@ -70,20 +74,26 @@ log "the auditor on Kubernetes, topics included"
 python3 "$ROOT/scripts/audit_invariants.py" --json "$OUT/invariants-before.json" | tee "$OUT/invariants-before.log"
 grep -q "records," "$OUT/invariants-before.log" || { log "FAIL the auditor read no topic"; exit 1; }
 
+# The cluster as it is now, for an experiment that failed: the next one changes it.
+state() {
+  { kubectl get nodes -o wide; kubectl -n "$NS" get pods -o wide; kubectl -n "$NS" get pdb
+    kubectl -n "$NS" get events --sort-by=.lastTimestamp | tail -n 60
+    kubectl -n "$NS" describe pods --field-selector=status.phase!=Running 2> /dev/null | tail -n 120
+  } > "$OUT/$1-state.txt" 2>&1 || true
+}
+
 failed=0
 for name in keycloak-pod-lost kafka-broker-lost rollout-under-load node-drained-during-rollout keda-scale-up; do
   log "experiment ${name}"
   if ! python3 "$ROOT/scripts/chaos.py" --target kind "$name" --json "$OUT/${name}.json" > "$OUT/${name}.log" 2>&1; then
-    log "FAIL ${name}"; tail -n 30 "$OUT/${name}.log"; failed=1
-  elif python3 -c 'import json, sys; sys.exit("fault_error" in json.load(open(sys.argv[1])).get("measured", {}))'       "$OUT/${name}.json"; then
+    log "FAIL ${name}"; tail -n 30 "$OUT/${name}.log"; failed=1; state "$name"
+  elif python3 -c 'import json, sys; sys.exit("fault_error" in json.load(open(sys.argv[1])).get("measured", {}))' \
+      "$OUT/${name}.json"; then
     log "ok   ${name}"
   else
-    # The fault itself did not happen as written: the audit passing proves nothing. The cluster as it is now.
+    # The fault itself did not happen as written: the audit passing proves nothing.
     log "FAIL ${name}: its fault failed"; grep -m 3 "the fault failed" "$OUT/${name}.log" | cut -c1-400; failed=1
-    { kubectl get nodes -o wide; kubectl -n "$NS" get pods -o wide; kubectl -n "$NS" get pdb
-      kubectl -n "$NS" get events --sort-by=.lastTimestamp | tail -n 60
-      kubectl -n "$NS" describe pods --field-selector=status.phase!=Running 2> /dev/null | tail -n 120
-    } > "$OUT/${name}-state.txt" 2>&1 || true
+    state "$name"
   fi
 done
 
