@@ -10,11 +10,10 @@
 #   3. The invariant auditor on Kubernetes, the topics read in a broker pod as the `auditor` KafkaUser.
 #   4. The pod and node faults: keycloak-pod-lost, kafka-broker-lost, rollout-under-load,
 #      node-drained-during-rollout, keda-scale-up; each must end with the auditor passing and every booking settled
-#      (chaos.py's exit code), with its fault having happened as written and no stand-in database restarted. Their
-#      failed requests are reported, not asserted: on kind the stand-in databases are single pods on node-local
-#      volumes, which the drains leave in place (labelled freightflow.dev/stand-in, as RDS is off the nodes on
-#      staging), and the steady state reaches the gateway through a port-forward to one pod. On
-#      staging the done-when is asserted from the results.
+#      (chaos.py's exit code), with its fault having happened as written and no stand-in restarted. No booking
+#      of the load inside the cluster may fail. The steady state's failures are reported, not asserted: it reaches the
+#      gateway through a port-forward to one pod. The stand-ins (databases, Redis, Mailpit, the partner simulator) are
+#      single pods here and off the nodes on staging, so the drains leave them in place (freightflow.dev/stand-in).
 #   5. scripts/cloud_knee.py --target kind at 4 bookings a second for 30 s: the Job, its network policies, the summary
 #      read back from its log, the drain.
 #
@@ -75,7 +74,7 @@ log "the auditor on Kubernetes, topics included"
 python3 "$ROOT/scripts/audit_invariants.py" --json "$OUT/invariants-before.json" | tee "$OUT/invariants-before.log"
 grep -q "records," "$OUT/invariants-before.log" || { log "FAIL the auditor read no topic"; exit 1; }
 
-# The cluster as it is now, for an experiment that failed: the next one changes it.
+# The cluster as each experiment leaves it, passed or not: the next one changes it.
 state() {
   { kubectl get nodes -o wide; kubectl -n "$NS" get pods -o wide; kubectl -n "$NS" get pdb
     kubectl -n "$NS" get events --sort-by=.lastTimestamp | tail -n 60
@@ -83,7 +82,7 @@ state() {
   } > "$OUT/$1-state.txt" 2>&1 || true
 }
 
-# The stand-in databases' restarts: one that restarts during an experiment fails bookings the fault did not.
+# The stand-ins' restarts: one that restarts during an experiment fails bookings the fault did not.
 standins() {
   kubectl -n "$NS" get pods -l freightflow.dev/stand-in=true --no-headers -o custom-columns='NAME:.metadata.name,RESTARTS:.status.containerStatuses[0].restartCount,LAST:.status.containerStatuses[0].lastState.terminated.reason,EXIT:.status.containerStatuses[0].lastState.terminated.exitCode,AT:.status.containerStatuses[0].lastState.terminated.finishedAt'
 }
@@ -93,18 +92,27 @@ restarts="$(standins)"
 for name in keycloak-pod-lost kafka-broker-lost rollout-under-load node-drained-during-rollout keda-scale-up; do
   log "experiment ${name}"
   if ! python3 "$ROOT/scripts/chaos.py" --target kind "$name" --json "$OUT/${name}.json" > "$OUT/${name}.log" 2>&1; then
-    log "FAIL ${name}"; tail -n 30 "$OUT/${name}.log"; failed=1; state "$name"
+    log "FAIL ${name}"; tail -n 30 "$OUT/${name}.log"; failed=1
   elif python3 -c 'import json, sys; sys.exit("fault_error" in json.load(open(sys.argv[1])).get("measured", {}))' \
       "$OUT/${name}.json"; then
     log "ok   ${name}"
   else
     # The fault itself did not happen as written: the audit passing proves nothing.
     log "FAIL ${name}: its fault failed"; grep -m 3 "the fault failed" "$OUT/${name}.log" | cut -c1-400; failed=1
-    state "$name"
+  fi
+  state "$name"
+  if [[ -s "$OUT/${name}.json" ]] && ! python3 - "$OUT/${name}.json" <<'PY'
+import json, sys
+load = json.load(open(sys.argv[1])).get("measured", {}).get("load", {})
+if load.get("failed"):
+    sys.exit(f"{load['failed']} bookings failed inside the cluster: {load['failed_by_status']} {load['failed_by_problem']}")
+PY
+  then
+    log "FAIL ${name}: its load inside the cluster"; failed=1
   fi
   now="$(standins)"
   if [[ "$now" != "$restarts" ]]; then
-    log "FAIL ${name}: a stand-in database restarted during it"; echo "$now"; failed=1; state "$name"
+    log "FAIL ${name}: a stand-in restarted or moved during it"; echo "$now"; failed=1
     restarts="$now"
   fi
 done

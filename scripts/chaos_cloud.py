@@ -81,8 +81,9 @@ def cordon(ops: Ops, node: str, on: bool) -> None:
     ops.kubectl("cordon" if on else "uncordon", node)
 
 
-# What a drain leaves in place. kind's stand-ins for RDS are single pods on node-local volumes: evicting one would take
-# its database away until the node came back, which RDS on staging never does (no pod there has the label). And the
+# What a drain leaves in place. kind's stand-ins for RDS, ElastiCache, the mail provider and the partners are single
+# pods: evicting one would take it away from every replica at once, which a node's drain on staging never does (they are
+# off the nodes, and no pod there has the label). And the
 # load generator, which measures the fault and is not part of the system: its Job would end with its pod.
 DRAINED = "freightflow.dev/stand-in!=true,freightflow.dev/purpose!=load-generator"
 
@@ -108,8 +109,11 @@ def load_result(data: dict, rate: int) -> dict:
     failed = {name.removeprefix("bookings_failed_"): int(values["values"]["count"])
               for name, values in metrics.items()
               if name.startswith("bookings_failed_") and values.get("values", {}).get("count")}
+    problems = {name.removeprefix("bookings_problem_").replace("_", "-"): int(values["values"]["count"])
+                for name, values in metrics.items()
+                if name.startswith("bookings_problem_") and values.get("values", {}).get("count")}
     return {"offered_per_second": rate, "accepted": count("bookings_accepted"), "failed": count("bookings_failed"),
-            "failed_by_status": failed}
+            "failed_by_status": failed, "failed_by_problem": problems}
 
 
 # Keycloak's access tokens live 5 minutes (the realm's accessTokenLifespan, 300 s) and a Job's are fetched when it
@@ -147,13 +151,18 @@ def with_load(fault: Fault, rate: int, body: Callable[[], dict]) -> dict:
             done.set()
             relaying.join()
         results = [load_result(knee.finish(name, SEGMENT), rate) for name in names]
-        failed_by: dict[str, int] = {}
-        for result in results:
-            for status, count in result["failed_by_status"].items():
-                failed_by[status] = failed_by.get(status, 0) + count
+
+        def total(key: str) -> dict[str, int]:
+            totals: dict[str, int] = {}
+            for result in results:
+                for name, count in result[key].items():
+                    totals[name] = totals.get(name, 0) + count
+            return totals
+
         load = {"offered_per_second": rate, "jobs": len(results),
                 "accepted": sum(result["accepted"] for result in results),
-                "failed": sum(result["failed"] for result in results), "failed_by_status": failed_by,
+                "failed": sum(result["failed"] for result in results),
+                "failed_by_status": total("failed_by_status"), "failed_by_problem": total("failed_by_problem"),
                 "note": f"Jobs of {SEGMENT}, one started every {STAGGER} s: up to {2 * rate} a second where two "
                         "overlap"}
         return {**measured, "load": load}

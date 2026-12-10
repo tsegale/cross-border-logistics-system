@@ -62,7 +62,9 @@ spec:
     matchLabels: { app.kubernetes.io/name: {{ .name }} }
   template:
     metadata:
-      labels: { app.kubernetes.io/name: {{ .name }}, app.kubernetes.io/part-of: freightflow }
+      # Stand-ins for what is off the nodes on staging (ElastiCache, the mail provider, the partners): section 5's
+      # drains leave them in place (scripts/chaos_cloud.py).
+      labels: { app.kubernetes.io/name: {{ .name }}, app.kubernetes.io/part-of: freightflow, freightflow.dev/stand-in: "true" }
     spec:
       automountServiceAccountToken: false
       enableServiceLinks: false
