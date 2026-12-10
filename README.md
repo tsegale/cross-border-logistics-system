@@ -7,7 +7,7 @@ settles through an internal double-entry ledger with accounts in `NAD`, `ZAR` an
 Java 21, Spring Boot 4.2, Spring Cloud Gateway, PostgreSQL 17, Kafka, Docker, Kubernetes on AWS. Built in phases; each phase ships
 with tests, CI, architecture decision records and measured numbers.
 
-> **Status:** Phase 8 (cloud deployment): done, cloud sessions pending. OpenTofu for AWS in three zones, EKS with Karpenter on Graviton, Multi-AZ RDS, Strimzi Kafka, Valkey, Argo CD with signed-image admission, locked cross-region backups and keyless CI/CD. The infrastructure is planned and scanned in CI, and the charts run on kind on every pull request, with section 5's experiments; the sessions that measure it on AWS are planned for one week and not yet run ([report](docs/phase-8-report.md)). Phase 7 (hardening): TLS on every hop with mutual TLS between services, least-privilege database roles and containers, bounded inputs, a pinned and signed supply chain, an invariant auditor, point-in-time recovery, and the stack's knee, a two-hour soak and eight chaos experiments measured on hosted runners. Phase 6 brought real-world data; Phase 5 observability; Phase 4 events; Phase 3 identity; Phase 2 the payment saga; Phase 1 the ledger and shipments.
+> **Status:** Phase 8 (cloud deployment): done, cloud sessions pending. OpenTofu for AWS in three zones, EKS with Karpenter on Graviton, Multi-AZ RDS, Strimzi Kafka, Valkey, Argo CD with signed-image admission, locked cross-region backups and keyless CI/CD. The infrastructure is validated and scanned in CI (its plan needs the AWS account), and the charts run on kind on every pull request, with section 5's experiments; the sessions that measure it on AWS are planned for one week and not yet run ([report](docs/phase-8-report.md)). Phase 7 (hardening): TLS on every hop with mutual TLS between services, least-privilege database roles and containers, bounded inputs, a pinned and signed supply chain, an invariant auditor, point-in-time recovery, and the stack's knee, a two-hour soak and eight chaos experiments measured on hosted runners. Phase 6 brought real-world data; Phase 5 observability; Phase 4 events; Phase 3 identity; Phase 2 the payment saga; Phase 1 the ledger and shipments.
 
 ## Architecture
 
@@ -732,7 +732,7 @@ Integration tests start their own PostgreSQL 17 in Testcontainers, so Docker mus
 | 5 | Observability: OpenTelemetry traces, metrics and logs, Grafana dashboards, SLOs and alerts | Done |
 | 6 | Real-world data: ECB reference rates, duties and import VAT with the EPA preference, DCSA carrier tracking, UN/LOCODE | Done |
 | 7 | Hardening: TLS and mTLS, least privilege, bounded inputs, signed supply chain, invariant auditor, point-in-time recovery, load, soak and chaos | Done |
-| 8 | Cloud deployment: OpenTofu on AWS in three zones, EKS, Multi-AZ RDS, Strimzi Kafka, Valkey, Argo CD, signed-image admission, Secrets Manager, locked cross-region backups, OIDC CI/CD | Done, cloud sessions pending: the infrastructure is planned and scanned in CI, the charts run on kind on every pull request ([report](docs/phase-8-report.md)) |
+| 8 | Cloud deployment: OpenTofu on AWS in three zones, EKS, Multi-AZ RDS, Strimzi Kafka, Valkey, Argo CD, signed-image admission, Secrets Manager, locked cross-region backups, OIDC CI/CD | Done, cloud sessions pending: the infrastructure is validated and scanned in CI (its plan needs the AWS account), the charts run on kind on every pull request ([report](docs/phase-8-report.md)) |
 
 ## Repository layout
 
