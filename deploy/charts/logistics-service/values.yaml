@@ -30,8 +30,10 @@ securityContext:
   uid: 10001
   gid: 10001
 
-terminationGracePeriodSeconds: 45
-preStopSeconds: 10
+# A stopping pod leaves the Service at once and serves on for 25 s: longer than the gateway keeps a connection (15 s,
+# ADR 0049), so it closes none the gateway would still send on. Then up to 30 s of graceful shutdown.
+terminationGracePeriodSeconds: 60
+preStopSeconds: 25
 topologySpread:
   whenUnsatisfiable: DoNotSchedule
 

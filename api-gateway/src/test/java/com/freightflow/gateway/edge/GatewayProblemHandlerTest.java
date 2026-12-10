@@ -1,9 +1,12 @@
 package com.freightflow.gateway.edge;
 
+import com.github.tomakehurst.wiremock.WireMockServer;
+import com.github.tomakehurst.wiremock.http.Fault;
 import io.netty.channel.ConnectTimeoutException;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.springframework.core.io.buffer.DataBuffer;
 import org.springframework.core.io.buffer.DefaultDataBufferFactory;
 import org.springframework.http.HttpStatus;
@@ -15,13 +18,21 @@ import org.springframework.web.server.ResponseStatusException;
 import org.springframework.web.server.ServerWebExchange;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
+import reactor.netty.ByteBufFlux;
+import reactor.netty.http.client.HttpClient;
 import reactor.test.StepVerifier;
 
 import java.net.UnknownHostException;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.concurrent.TimeoutException;
 
+import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
+import static com.github.tomakehurst.wiremock.client.WireMock.any;
+import static com.github.tomakehurst.wiremock.client.WireMock.anyUrl;
+import static com.github.tomakehurst.wiremock.core.WireMockConfiguration.wireMockConfig;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.catchThrowable;
 
 /** Every branch of the gateway's own error mapping (ADR 0015), without a running server. */
 class GatewayProblemHandlerTest {
@@ -65,6 +76,30 @@ class GatewayProblemHandlerTest {
         handler.handle(exchange, new IllegalStateException(new TimeoutException("slow"))).block();
 
         assertProblem(exchange, "upstream-timeout");
+    }
+
+    /** A pod that shuts down closes its connections; a request already sent on one gets no answer (ADR 0049). */
+    @ParameterizedTest
+    @EnumSource(value = Fault.class, names = {"EMPTY_RESPONSE", "CONNECTION_RESET_BY_PEER"})
+    void aConnectionClosedWithoutAnAnswerIsAnUpstreamError(Fault fault) {
+        WireMockServer upstream = new WireMockServer(wireMockConfig().dynamicPort());
+        upstream.start();
+        try {
+            upstream.stubFor(any(anyUrl()).willReturn(aResponse().withFault(fault)));
+            Throwable error = catchThrowable(() -> HttpClient.create().post()
+                    .uri("http://127.0.0.1:" + upstream.port() + "/api/v1/shipments")
+                    .send(ByteBufFlux.fromString(Mono.just("{}"))).response().block(Duration.ofSeconds(10)));
+            assertThat(error).isNotNull();
+
+            MockServerWebExchange exchange = exchange();
+            handler.handle(exchange, error).block();
+
+            assertProblem(exchange, "upstream-error");
+            assertThat(exchange.getResponse().getStatusCode()).isEqualTo(HttpStatus.BAD_GATEWAY);
+            assertThat(body(exchange)).contains("Idempotency-Key");
+        } finally {
+            upstream.stop();
+        }
     }
 
     @Test

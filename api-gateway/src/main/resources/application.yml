@@ -91,6 +91,9 @@ spring:
               max-connections: ${GATEWAY_POOL_MAX_CONNECTIONS:64}
               acquire-timeout: ${GATEWAY_POOL_ACQUIRE_TIMEOUT_MS:1000}
               max-idle-time: ${GATEWAY_POOL_MAX_IDLE_TIME:15s}
+              # A busy connection is never idle, so its age is bounded too: under the 25 s a stopping pod still serves
+              # (preStopSeconds in its chart), so none is left to it when it closes them.
+              max-life-time: ${GATEWAY_POOL_MAX_LIFE_TIME:15s}
               metrics: true
             # Mutual TLS to the services: TlsConfig's HttpClientCustomizer (ADR 0040).
           default-filters:

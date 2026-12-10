@@ -41,6 +41,13 @@ handshakes, so logistics slowed further, and every connection and waiting reques
   `upstream-timeout` ("may still have been applied") for a request that never left the gateway.
 - **`max-idle-time: 15s`**, below the services' 20 s keep-alive, so the gateway does not send on a connection the
   service is closing (a POST is not retried at the edge, ADR 0015).
+- **`max-life-time: 15s`** (added 2026-12-10). The idle limit does nothing for a connection in steady use: the gateway
+  kept one to a pod that was stopping and could send a booking on it as the pod closed it. A node drained during a
+  rollout on kind failed 1 of 1,442 bookings with 500 `internal-error` (run 48539623383), the answer
+  `GatewayProblemHandlerTest` got from such a close; that run kept no logs, so the cause is inferred. A stopping
+  service pod now serves for 25 s (`preStopSeconds`), longer than any connection lives. A close without an answer is
+  now 502 `upstream-error`, which asks for a resend with the same `Idempotency-Key`. The cost is at most 64 handshakes
+  every 15 s per service and gateway; the knee has not been measured again with it.
 - **Pool metrics on** (`reactor.netty.connection.provider.*`): active, idle and pending connections per service.
 
 ## Measured

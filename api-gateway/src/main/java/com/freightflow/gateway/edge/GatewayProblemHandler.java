@@ -12,6 +12,7 @@ import org.springframework.web.server.ResponseStatusException;
 import org.springframework.web.server.ServerWebExchange;
 import reactor.core.publisher.Mono;
 
+import java.io.IOException;
 import java.net.ConnectException;
 import java.net.UnknownHostException;
 import java.util.Set;
@@ -60,6 +61,13 @@ public class GatewayProblemHandler implements ErrorWebExceptionHandler {
         }
         if (ex instanceof ResponseStatusException status) {
             return fromStatus(exchange, status.getStatusCode(), status.getReason());
+        }
+        // Sent, then the connection closed or reset without an answer: a pod that stopped, or crashed, mid-request.
+        if (isCause(ex, IOException.class)) {
+            log.warn("No answer for {}, the connection closed: {}", exchange.getRequest().getPath(), ex.toString());
+            return Problems.write(exchange, HttpStatus.BAD_GATEWAY, "upstream-error", "Bad gateway",
+                    "The service behind this route closed the connection without an answer. A request that changes "
+                            + "data may still have been applied: resend it with the same Idempotency-Key.");
         }
         log.error("Unhandled gateway error for {}", exchange.getRequest().getPath(), ex);
         return Problems.write(exchange, HttpStatus.INTERNAL_SERVER_ERROR, "internal-error", "Internal error",
