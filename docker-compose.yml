@@ -93,7 +93,7 @@ services:
     tmpfs:
       - /tmp:size=16m,uid=1000,gid=1000,mode=0770
     mem_limit: 512m
-    image: chrislusf/seaweedfs:4.55@sha256:7ca46aeae2f223b37e5d91593c17ab37738eec6df6ab69b48a0487f7643342b9
+    image: chrislusf/seaweedfs:4.57@sha256:ac75168c58bd25cb9a01ae7e41647373c53a20894ed5696f3aa2d17f12a29e6f
     user: "1000:1000"
     entrypoint: ["/bin/sh", "/etc/freightflow/objectstore/start.sh"]
     secrets: [backup_s3_access_key, backup_s3_secret_key]
@@ -823,7 +823,7 @@ services:
     tmpfs:
       - /tmp:size=32m,uid=1000,gid=1000,mode=0770
     mem_limit: 48m
-    image: axllent/mailpit:v1.34.0@sha256:23a2ef85bc50853ab3093645d1d64679afd8887e89da5e48a88940c172591a4e
+    image: axllent/mailpit:v1.34.1@sha256:1c0beb8db617aa61841cfcbb166529a6c246f606059038e3b0bf08d609fbfb3d
     # Not root: the group the agent gives its key to (infra/tls/identities.conf).
     user: "1000:1000"
     # STARTTLS required on SMTP, HTTPS on the UI and API, restarted on each renewal (infra/mailpit/start.sh).
@@ -859,7 +859,7 @@ services:
     tmpfs:
       - /tmp:size=8m
     mem_limit: 48m
-    image: python:3.15.2-alpine@sha256:0f9552bb28711333da16915ec146f5e6bb44a7fdac9ced15dc17c2e0206346dd
+    image: python:3.15.2-alpine@sha256:5958ff510401d845cd39ae2c4a56503425026b4a9b344d86df5454918adbee79
     command: ["python", "-I", "/app/simulator.py"]
     # The image's root user is not needed: the group the agent gives its key to (infra/tls/identities.conf).
     user: "1000:1000"
@@ -1082,7 +1082,7 @@ services:
     <<: *hardened
     tmpfs:
       - /tmp:size=64m
-    image: grafana/loki:3.7.10@sha256:b43c257ccfc925d4a50b8717cac61a3b51df8c48d01847936057e5c4075a24a7
+    image: grafana/loki:3.7.11@sha256:4c86f2ad5003304c8da84d29da2279b04eb999d716f8089c88e4fa4a44b0781e
     command: ["-config.file=/etc/loki/config.yaml"]
     mem_limit: 256m
     volumes:
@@ -1155,7 +1155,7 @@ services:
     tmpfs:
       - /tmp:size=32m
       - /var/lib/grafana:size=64m,uid=472,gid=0,mode=0770
-    image: grafana/grafana:13.3.2@sha256:81556409ba48b2b922e0adb69a2511337d8ba7578f11962eefa6149a2d815101
+    image: grafana/grafana:13.4.0@sha256:0dcf4655bb133fe9f477dadc16c89b28d3da234b4598221ea693c391ac0d68b2
     # 13.3.1 peaked at 255.9 of 256 MiB in CI and was OOM-killed at start (ADR 0032).
     mem_limit: 384m
     environment:
