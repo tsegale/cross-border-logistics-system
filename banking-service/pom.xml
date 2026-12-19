@@ -22,7 +22,7 @@
         <springdoc.version>3.2.1</springdoc.version>
         <jacoco.version>0.8.16</jacoco.version>
         <resilience4j.version>2.4.0</resilience4j.version>
-        <wiremock.version>3.13.2</wiremock.version>
+        <wiremock.version>3.13.3</wiremock.version>
         <json-schema-validator.version>3.0.9</json-schema-validator.version>
         <!-- One seed orders test classes (Surefire) and test methods (JUnit). It changes every build; Surefire
              prints it, and -Dsurefire.runOrder.random.seed=<seed> replays that exact order. -->
@@ -45,12 +45,12 @@
             <dependency>
                 <groupId>at.yawk.lz4</groupId>
                 <artifactId>lz4-java</artifactId>
-                <version>1.11.4</version>
+                <version>1.16.0</version>
             </dependency>
             <dependency>
                 <groupId>org.xerial.snappy</groupId>
                 <artifactId>snappy-java</artifactId>
-                <version>1.1.10.9</version>
+                <version>1.1.10.12</version>
             </dependency>
         </dependencies>
     </dependencyManagement>
